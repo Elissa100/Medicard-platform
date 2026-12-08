@@ -28,6 +28,16 @@ services:
         sync: false
       - key: XENTRIPAY_BASE_URL
         value: https://merchant.test.xentripay.com
+      - key: INTOUCH_ENV
+        value: sandbox
+      - key: INTOUCH_USERNAME
+        sync: false
+      - key: INTOUCH_ACCOUNT_NO
+        sync: false
+      - key: INTOUCH_PARTNER_PASSWORD
+        sync: false
+      - key: INTOUCH_CALLBACK_URL
+        value: https://api.medcard.org.rw/api/v1/webhooks/intouchpay
 
 databases:
   - name: medicard-db

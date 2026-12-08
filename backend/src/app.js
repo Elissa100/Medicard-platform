@@ -36,6 +36,7 @@ import vaultClinicAdminRoutes from "./vault-clinic/routes/vault-clinic-admin.rou
 import vaultClinicManagementRoutes from "./vault-clinic/routes/vault-clinic-management.routes.js";
 import vaultClinicAppointmentRoutes from "./vault-clinic/routes/appointment.routes.js";
 import vaultClinicPatientRoutes from "./vault-clinic/routes/vault-clinic-patient.routes.js";
+import intouchpayRoutes from "./routes/intouchpay.routes.js";
 const app = express();
 
 // Render forwards requests through one proxy; trust its client IP for rate limiting.
@@ -342,6 +343,11 @@ app.use(
 app.use(
   "/api/v1/admin/vault-clinics",
   vaultClinicAdminRoutes
+);
+
+app.use(
+  "/api/v1",
+  intouchpayRoutes
 );
 
 /*

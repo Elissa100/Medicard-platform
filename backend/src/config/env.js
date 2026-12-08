@@ -41,4 +41,33 @@ export const env = {
 
   nfcDemoRole:
     process.env.NFC_DEMO_ROLE || null,
+
+  /*
+  |--------------------------------------------------------------------------
+  | INTOUCHPAY CONFIGURATION
+  |--------------------------------------------------------------------------
+  */
+
+  intouchPay: {
+    environment:
+      process.env.INTOUCH_ENV || "sandbox",
+
+    baseUrl:
+      process.env.INTOUCH_BASE_URL ||
+      ((process.env.INTOUCH_ENV || "sandbox") === "production"
+        ? "https://www.intouchpay.co.rw/api"
+        : "https://developer.intouchpay.co.rw/api/v1/sandbox"),
+
+    username:
+      process.env.INTOUCH_USERNAME || null,
+
+    accountNo:
+      process.env.INTOUCH_ACCOUNT_NO || null,
+
+    partnerPassword:
+      process.env.INTOUCH_PARTNER_PASSWORD || null,
+
+    callbackUrl:
+      process.env.INTOUCH_CALLBACK_URL || null,
+  },
 };
