@@ -24,10 +24,6 @@ services:
         sync: false
       - key: BREVO_SENDER
         sync: false
-      - key: XENTRIPAY_API_KEY
-        sync: false
-      - key: XENTRIPAY_BASE_URL
-        value: https://merchant.test.xentripay.com
       - key: INTOUCH_ENV
         value: sandbox
       - key: INTOUCH_USERNAME

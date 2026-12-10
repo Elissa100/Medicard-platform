@@ -93,17 +93,27 @@ const postIntouch = async (endpoint, payload) => {
   const { config, auth } = createAuthPayload();
   const url = `${config.baseUrl}${endpoint}`;
 
-  const response = await fetch(url, {
-    method: "POST",
-    signal: AbortSignal.timeout(15000),
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      ...auth,
-      ...payload,
-    }),
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...auth,
+        ...payload,
+      }),
+    });
+  } catch (err) {
+    const error = new Error(
+      "Unable to reach IntouchPay. Please try again."
+    );
+    error.statusCode = 502;
+    error.cause = err;
+    throw error;
+  }
 
   const rawText = await response.text();
   let data;

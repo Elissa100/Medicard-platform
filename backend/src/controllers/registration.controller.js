@@ -166,9 +166,9 @@ export async function initiatePayment(req, res) {
     });
   } catch (error) {
     console.error('Payment initiation error:', error);
-    const status = error.message.includes('XENTRIPAY_API_KEY') ? 503
-      : error.message.includes('XentriPay') || error.message.includes('reach XentriPay') ? 502
-        : 400;
+    const status = error.statusCode
+      || (error.message.includes('IntouchPay credentials') ? 503
+        : error.message.includes('IntouchPay') ? 502 : 400);
     res.status(status).json({
       success: false,
       message: error.message || 'Payment processing failed',
@@ -185,9 +185,10 @@ export async function getPaymentStatus(req, res) {
     });
   } catch (error) {
     console.error('Payment status error:', error);
-    const status = error.message.includes('XENTRIPAY_API_KEY') ? 503
-      : error.message.includes('XentriPay') || error.message.includes('reach XentriPay') ? 502
-        : error.message.includes('not found') ? 404 : 500;
+    const status = error.statusCode
+      || (error.message.includes('IntouchPay credentials') ? 503
+        : error.message.includes('IntouchPay') ? 502
+          : error.message.includes('not found') ? 404 : 500);
     res.status(status).json({
       success: false,
       message: error.message || 'Payment status check failed',

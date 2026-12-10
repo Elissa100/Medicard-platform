@@ -101,9 +101,9 @@ export async function initiatePlanPayment(req, res) {
     res.status(payment.status === "PENDING" ? 200 : 201).json({ success: true, ...payment });
   } catch (error) {
     console.error("Patient vault plan payment failed:", error);
-    const status = error.message.includes("XENTRIPAY_API_KEY") ? 503
-      : error.message.includes("XentriPay") || error.message.includes("reach XentriPay") ? 502
-        : 400;
+    const status = error.statusCode
+      || (error.message.includes("IntouchPay credentials") ? 503
+        : error.message.includes("IntouchPay") ? 502 : 400);
     res.status(status).json({ success: false, message: error.message || "Unable to start payment" });
   }
 }
@@ -114,9 +114,10 @@ export async function getOwnPlanPaymentStatus(req, res) {
     res.json({ success: true, ...result });
   } catch (error) {
     console.error("Patient vault payment status check failed:", error);
-    const status = error.message.includes("XENTRIPAY_API_KEY") ? 503
-      : error.message.includes("XentriPay") || error.message.includes("reach XentriPay") ? 502
-        : error.message.includes("not found") ? 404 : 500;
+    const status = error.statusCode
+      || (error.message.includes("IntouchPay credentials") ? 503
+        : error.message.includes("IntouchPay") ? 502
+          : error.message.includes("not found") ? 404 : 500);
     res.status(status).json({ success: false, message: error.message || "Unable to check payment" });
   }
 }

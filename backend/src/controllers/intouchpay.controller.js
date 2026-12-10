@@ -5,6 +5,7 @@ import {
   requestDeposit,
   parseCallbackPayload,
 } from "../services/intouchpay.service.js";
+import { processIntouchVaultCallback } from "../services/registration.service.js";
 
 /*
 |--------------------------------------------------------------------------
@@ -118,6 +119,7 @@ export const initiateDeposit = async (req, res, next) => {
 export const handleWebhook = async (req, res, next) => {
   try {
     const parsed = parseCallbackPayload(req.body);
+    const outcome = await processIntouchVaultCallback(parsed);
 
     console.info("[IntouchPay Webhook]", {
       requestTransactionId: parsed.requestTransactionId,
@@ -126,6 +128,7 @@ export const handleWebhook = async (req, res, next) => {
       status: parsed.status,
       isSuccess: parsed.isSuccess,
       referenceNo: parsed.referenceNo,
+      vaultOutcome: outcome,
     });
 
     res.status(200).json(parsed.acknowledgement);

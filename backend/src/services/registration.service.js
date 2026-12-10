@@ -3,11 +3,11 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { sendVerificationEmail, sendWelcomeEmail } from './email.service.js';
+import {
+  requestPayment as requestIntouchPayment,
+  getTransactionStatus as getIntouchTransactionStatus,
+} from './intouchpay.service.js';
 
-const XENTRIPAY_API_KEY = process.env.XENTRIPAY_API_KEY;
-const XENTRIPAY_BASE_URL = (
-  process.env.XENTRIPAY_BASE_URL || 'https://merchant.test.xentripay.com'
-).replace(/\/+$/, '');
 const VAULT_PLAN_PRICES = {
   BASIC: 1000,
   PREMIUM: 2000,
@@ -188,54 +188,125 @@ function formatRwandaPhone(phone) {
   };
 }
 
-async function callXentriPay(path, options = {}) {
-  if (!XENTRIPAY_API_KEY) {
-    throw new Error('XENTRIPAY_API_KEY is not configured');
+function mapIntouchOutcome(result) {
+  const responseCode =
+    result?.responsecode !== undefined ? String(result.responsecode) : '';
+  const statusText = String(result?.status || '').trim().toLowerCase();
+
+  if (responseCode === '01') {
+    return 'SUCCESS';
   }
 
-  const endpoint = new URL(path, `${XENTRIPAY_BASE_URL}/`);
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      ...options,
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        'X-XENTRIPAY-KEY': XENTRIPAY_API_KEY,
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...options.headers,
-      },
-    });
-  } catch (error) {
-    console.error('XentriPay request failed:', {
-      hostname: endpoint.hostname,
-      path: endpoint.pathname,
-      cause: error.cause?.code || error.name,
-    });
-    throw new Error('Unable to reach XentriPay. Please try again.');
+  if (responseCode === '1000' || statusText === 'pending') {
+    return 'PENDING';
   }
 
-  const responseText = await response.text();
-  let result;
-  try {
-    result = JSON.parse(responseText);
-  } catch {
-    console.error('XentriPay returned a non-JSON response:', {
-      status: response.status,
-      contentType: response.headers.get('content-type'),
-      body: responseText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240),
-    });
-    throw new Error(`XentriPay returned an unexpected response (HTTP ${response.status})`);
+  if (
+    result?.success === false ||
+    ['failed', 'cancelled', 'expired'].includes(statusText) ||
+    (responseCode && responseCode !== '1000' && responseCode !== '01')
+  ) {
+    return 'FAILED';
   }
 
-  if (!response.ok) {
-    console.error('XentriPay returned an error:', response.status, result);
-    throw new Error(`XentriPay request failed (HTTP ${response.status}): ${result.message || result.error || response.statusText}`);
+  return 'PENDING';
+}
+
+async function finalizeVaultPayment(attempt, outcome) {
+  if (outcome === 'SUCCESS') {
+    const subscription = await prisma.$transaction(async (tx) => {
+      const claim = await tx.patientVaultPayment.updateMany({
+        where: {
+          id: attempt.id,
+          status: { in: ['PENDING', 'INITIATING'] },
+        },
+        data: { status: 'PROCESSING' },
+      });
+
+      if (claim.count === 0) {
+        const current = await tx.patientVaultPayment.findUnique({
+          where: { id: attempt.id },
+        });
+        if (current?.status === 'SUCCESS') return null;
+        throw new Error('Payment status is being updated. Please check again shortly.');
+      }
+
+      const existingSubscription = await tx.patientSubscription.findFirst({
+        where: { paymentReference: attempt.customerReference },
+      });
+      if (existingSubscription) {
+        await tx.patientVaultPayment.update({
+          where: { id: attempt.id },
+          data: { status: 'SUCCESS' },
+        });
+        return existingSubscription;
+      }
+
+      const activeSubscription = await tx.patientSubscription.findFirst({
+        where: {
+          patientId: attempt.patientId,
+          status: 'ACTIVE',
+          endDate: { gte: new Date() },
+        },
+      });
+      if (activeSubscription) {
+        if (activeSubscription.plan !== 'BASIC' || attempt.plan !== 'PREMIUM') {
+          throw new Error('The active vault plan cannot be changed by this payment');
+        }
+        await tx.patientSubscription.update({
+          where: { id: activeSubscription.id },
+          data: { status: 'UPGRADED' },
+        });
+      }
+
+      const created = await tx.patientSubscription.create({
+        data: {
+          patientId: attempt.patientId,
+          plan: attempt.plan,
+          amount: attempt.amount,
+          currency: 'RWF',
+          paymentMethod: attempt.paymentMethod,
+          paymentReference: attempt.customerReference,
+          startDate: new Date(),
+          endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          status: 'ACTIVE',
+        },
+      });
+
+      await tx.patientVaultPayment.update({
+        where: { id: attempt.id },
+        data: { status: 'SUCCESS' },
+      });
+      return created;
+    });
+
+    if (subscription && attempt.patient?.email) {
+      try {
+        await sendWelcomeEmail(attempt.patient.email, attempt.patient.firstName, attempt.plan);
+      } catch (emailError) {
+        console.error('Failed to send welcome email:', emailError);
+      }
+    }
+    return { status: 'SUCCESS' };
   }
-  return result;
+
+  if (outcome === 'FAILED') {
+    await prisma.patientVaultPayment.updateMany({
+      where: { id: attempt.id, status: { in: ['PENDING', 'INITIATING'] } },
+      data: { status: 'FAILED' },
+    });
+    return { status: 'FAILED' };
+  }
+
+  await prisma.patientVaultPayment.updateMany({
+    where: { id: attempt.id, status: 'INITIATING' },
+    data: { status: 'PENDING' },
+  });
+  return { status: 'PENDING' };
 }
 
 /**
- * Start a real XentriPay Mobile Money collection for a verified patient.
+ * Start an IntouchPay Mobile Money collection for a verified patient.
  */
 export async function initiateVaultPayment(patientId, plan, paymentMethod, paymentPhone) {
   const amount = VAULT_PLAN_PRICES[plan];
@@ -313,33 +384,44 @@ export async function initiateVaultPayment(patientId, plan, paymentMethod, payme
   const attempt = result.payment;
 
   try {
-    const gatewayResult = await callXentriPay('/api/collections/initiate', {
-      method: 'POST',
-      body: JSON.stringify({
-        email: patient.email,
-        cname: `${patient.firstName} ${patient.lastName}`,
-        amount,
-        cnumber: phone.local,
-        msisdn: phone.international,
-        currency: 'RWF',
-        pmethod: 'momo',
-        customerRef: customerReference,
-        chargesIncluded: true,
-        details: `MedCard ${plan} Patient Vault subscription`,
-      }),
+    const gatewayResult = await requestIntouchPayment({
+      amount,
+      mobilePhone: phone.international,
+      requestTransactionId: customerReference,
     });
 
-    if (gatewayResult.success !== 1 || gatewayResult.retcode !== 0 || !gatewayResult.refid) {
-      throw new Error(`XentriPay did not accept the payment request: ${gatewayResult.reply || 'unknown response'}`);
+    const responseCode =
+      gatewayResult?.responsecode !== undefined
+        ? String(gatewayResult.responsecode)
+        : '';
+
+    if (
+      !gatewayResult?.success ||
+      !gatewayResult?.transactionid ||
+      (responseCode !== '1000' && responseCode !== '01')
+    ) {
+      throw new Error(
+        `IntouchPay did not accept the payment request: ${gatewayResult?.message || 'unknown response'}`
+      );
     }
 
     const payment = await prisma.patientVaultPayment.update({
       where: { id: attempt.id },
       data: {
-        gatewayReference: String(gatewayResult.refid),
+        gatewayReference: String(gatewayResult.transactionid),
         status: 'PENDING',
       },
     });
+
+    if (responseCode === '01') {
+      await finalizeVaultPayment({ ...payment, patient }, 'SUCCESS');
+      return {
+        paymentId: payment.id,
+        status: 'SUCCESS',
+        phone: payment.phone,
+        message: 'Payment confirmed.',
+      };
+    }
 
     return {
       paymentId: payment.id,
@@ -357,7 +439,7 @@ export async function initiateVaultPayment(patientId, plan, paymentMethod, payme
 }
 
 /**
- * Poll XentriPay and activate the subscription only after confirmed success.
+ * Poll IntouchPay and activate the subscription only after confirmed success.
  */
 export async function getVaultPaymentStatus(paymentId, ownerId) {
   const attempt = await prisma.patientVaultPayment.findUnique({
@@ -372,101 +454,72 @@ export async function getVaultPaymentStatus(paymentId, ownerId) {
   if (attempt.status === 'PROCESSING') return { status: 'PENDING' };
   if (!attempt.gatewayReference) return { status: attempt.status };
 
-  const result = await callXentriPay(
-    `/api/collections/status/${encodeURIComponent(attempt.customerReference)}`
-  );
-  const gatewayStatus = String(result.status || '').toUpperCase();
-
-  if (gatewayStatus === 'SUCCESS') {
-    const subscription = await prisma.$transaction(async (tx) => {
-      const claim = await tx.patientVaultPayment.updateMany({
-        where: {
-          id: attempt.id,
-          status: { in: ['PENDING', 'INITIATING'] },
-        },
-        data: { status: 'PROCESSING' },
-      });
-
-      if (claim.count === 0) {
-        const current = await tx.patientVaultPayment.findUnique({
-          where: { id: attempt.id },
-        });
-        if (current?.status === 'SUCCESS') return null;
-        throw new Error('Payment status is being updated. Please check again shortly.');
-      }
-
-      const existingSubscription = await tx.patientSubscription.findFirst({
-        where: { paymentReference: attempt.customerReference },
-      });
-      if (existingSubscription) {
-        await tx.patientVaultPayment.update({
-          where: { id: attempt.id },
-          data: { status: 'SUCCESS' },
-        });
-        return existingSubscription;
-      }
-
-      const activeSubscription = await tx.patientSubscription.findFirst({
-        where: {
-          patientId: attempt.patientId,
-          status: 'ACTIVE',
-          endDate: { gte: new Date() },
-        },
-      });
-      if (activeSubscription) {
-        if (activeSubscription.plan !== 'BASIC' || attempt.plan !== 'PREMIUM') {
-          throw new Error('The active vault plan cannot be changed by this payment');
-        }
-        await tx.patientSubscription.update({
-          where: { id: activeSubscription.id },
-          data: { status: 'UPGRADED' },
-        });
-      }
-
-      const created = await tx.patientSubscription.create({
-        data: {
-          patientId: attempt.patientId,
-          plan: attempt.plan,
-          amount: attempt.amount,
-          currency: 'RWF',
-          paymentMethod: attempt.paymentMethod,
-          paymentReference: attempt.customerReference,
-          startDate: new Date(),
-          endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          status: 'ACTIVE',
-        },
-      });
-
-      await tx.patientVaultPayment.update({
-        where: { id: attempt.id },
-        data: { status: 'SUCCESS' },
-      });
-      return created;
-    });
-
-    if (subscription && attempt.patient.email) {
-      try {
-        await sendWelcomeEmail(attempt.patient.email, attempt.patient.firstName, attempt.plan);
-      } catch (emailError) {
-        console.error('Failed to send welcome email:', emailError);
-      }
-    }
-    return { status: 'SUCCESS' };
-  }
-
-  if (gatewayStatus === 'FAILED') {
-    await prisma.patientVaultPayment.updateMany({
-      where: { id: attempt.id, status: 'PENDING' },
-      data: { status: 'FAILED' },
-    });
-    return { status: 'FAILED' };
-  }
-
-  await prisma.patientVaultPayment.updateMany({
-    where: { id: attempt.id, status: 'INITIATING' },
-    data: { status: 'PENDING' },
+  const result = await getIntouchTransactionStatus({
+    requestTransactionId: attempt.customerReference,
+    transactionId: attempt.gatewayReference,
   });
-  return { status: 'PENDING' };
+
+  const outcome = mapIntouchOutcome(result);
+  return finalizeVaultPayment(attempt, outcome);
+}
+
+/**
+ * Verify an IntouchPay webhook callback against getTransactionStatus and finalize payment.
+ */
+export async function processIntouchVaultCallback({
+  requestTransactionId,
+  transactionId,
+}) {
+  if (!requestTransactionId) {
+    return { found: false, reason: 'missing_request_transaction_id' };
+  }
+
+  const attempt = await prisma.patientVaultPayment.findUnique({
+    where: { customerReference: String(requestTransactionId) },
+    include: { patient: true },
+  });
+
+  if (!attempt) {
+    return { found: false, reason: 'not_a_vault_payment' };
+  }
+
+  if (attempt.status === 'SUCCESS' || attempt.status === 'FAILED') {
+    return { found: true, status: attempt.status, alreadyFinalized: true };
+  }
+
+  const resolvedTransactionId =
+    attempt.gatewayReference || (transactionId ? String(transactionId) : null);
+
+  if (!resolvedTransactionId) {
+    return { found: true, status: attempt.status, skipped: 'missing_gateway_reference' };
+  }
+
+  if (
+    attempt.gatewayReference &&
+    transactionId &&
+    attempt.gatewayReference !== String(transactionId)
+  ) {
+    console.warn('[IntouchPay Webhook] Transaction ID mismatch ignored:', {
+      requestTransactionId,
+      expected: attempt.gatewayReference,
+      received: transactionId,
+    });
+    return { found: true, status: attempt.status, rejected: 'transaction_id_mismatch' };
+  }
+
+  const verified = await getIntouchTransactionStatus({
+    requestTransactionId: attempt.customerReference,
+    transactionId: resolvedTransactionId,
+  });
+
+  const outcome = mapIntouchOutcome(verified);
+  const finalized = await finalizeVaultPayment(attempt, outcome);
+
+  return {
+    found: true,
+    status: finalized.status,
+    verified: true,
+  };
 }
 
 /**

@@ -26,14 +26,14 @@ router.post('/verify', verify);
 
 /**
  * @route   POST /api/v1/registration/payment/initiate
- * @desc    Initiate a XentriPay Mobile Money collection
+ * @desc    Initiate an IntouchPay Mobile Money collection
  * @access  Public
  */
 router.post('/payment/initiate', initiatePayment);
 
 /**
  * @route   GET /api/v1/registration/payment/:paymentId/status
- * @desc    Check a XentriPay collection and activate the subscription on success
+ * @desc    Check an IntouchPay collection and activate the subscription on success
  * @access  Public
  */
 router.get('/payment/:paymentId/status', getPaymentStatus);
