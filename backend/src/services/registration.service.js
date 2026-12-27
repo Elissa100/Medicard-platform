@@ -188,7 +188,7 @@ function formatRwandaPhone(phone) {
   };
 }
 
-function mapIntouchOutcome(result) {
+function mapIntouchOutcome(result, attemptCreatedAt = null) {
   const responseCode =
     result?.responsecode !== undefined ? String(result.responsecode) : '';
   const statusText = String(result?.status || '').trim().toLowerCase();
@@ -198,6 +198,15 @@ function mapIntouchOutcome(result) {
   }
 
   if (responseCode === '1000' || statusText === 'pending') {
+    return 'PENDING';
+  }
+
+  // IntouchPay can briefly return 3100 ("Transaction Doesn't Exist") right after initiation.
+  if (
+    responseCode === '3100' &&
+    attemptCreatedAt &&
+    Date.now() - new Date(attemptCreatedAt).getTime() < 30000
+  ) {
     return 'PENDING';
   }
 
@@ -459,8 +468,21 @@ export async function getVaultPaymentStatus(paymentId, ownerId) {
     transactionId: attempt.gatewayReference,
   });
 
-  const outcome = mapIntouchOutcome(result);
-  return finalizeVaultPayment(attempt, outcome);
+  const outcome = mapIntouchOutcome(result, attempt.createdAt);
+  if (outcome === 'FAILED') {
+    console.warn('[IntouchPay Status] Vault payment failed:', {
+      paymentId: attempt.id,
+      requestTransactionId: attempt.customerReference,
+      transactionId: attempt.gatewayReference,
+      responsecode: result?.responsecode,
+      status: result?.status,
+      message: result?.message,
+    });
+  }
+  const finalized = await finalizeVaultPayment(attempt, outcome);
+  return outcome === 'FAILED' && result?.message
+    ? { ...finalized, message: String(result.message) }
+    : finalized;
 }
 
 /**
@@ -512,7 +534,7 @@ export async function processIntouchVaultCallback({
     transactionId: resolvedTransactionId,
   });
 
-  const outcome = mapIntouchOutcome(verified);
+  const outcome = mapIntouchOutcome(verified, attempt.createdAt);
   const finalized = await finalizeVaultPayment(attempt, outcome);
 
   return {

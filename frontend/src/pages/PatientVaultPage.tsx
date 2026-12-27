@@ -300,9 +300,9 @@ export default function PatientVaultPage() {
       }
 
       for (let attempt = 0; attempt < 36; attempt += 1) {
-        if (attempt > 0) {
-          await new Promise((resolve) => window.setTimeout(resolve, 5000));
-        }
+        await new Promise((resolve) =>
+          window.setTimeout(resolve, attempt === 0 ? 3000 : 5000)
+        );
         const statusResponse = await fetch(
           `${API_URL}/registration/payment/${encodeURIComponent(activePaymentId)}/status`
         );
@@ -314,7 +314,9 @@ export default function PatientVaultPage() {
         setPaymentStatus(statusData.status);
         if (statusData.status === "FAILED") {
           setPaymentAttemptId(null);
-          throw new Error("The payment was declined or timed out. Please try again.");
+          throw new Error(
+            statusData.message || "The payment was declined or timed out. Please try again."
+          );
         }
         if (statusData.status === "SUCCESS") {
           await loginPatient(email.trim().toLowerCase(), password);
@@ -627,19 +629,19 @@ export default function PatientVaultPage() {
             <>
               <div className="text-center mb-6">
                 <h2 className="text-xl font-bold text-navy mb-1">Pay with Mobile Money</h2>
-                <p className="text-body-text text-sm">Powered by XentriPay</p>
+                <p className="text-body-text text-sm">Powered by IntouchPay</p>
               </div>
 
               <div className="mb-6 rounded-xl border border-border bg-section-tint p-5 text-center">
                 <p className="font-semibold text-navy">Payment prompt goes to {phone}</p>
                 <p className="mt-2 text-sm text-body-text">
-                  XentriPay routes Mobile Money using the phone number you provided. Approve the prompt on that phone to activate your plan.
+                  IntouchPay routes Mobile Money using the phone number you provided. Approve the prompt on that phone to activate your plan.
                 </p>
               </div>
 
               <div className="flex items-center gap-2 px-3 py-2 bg-pale-cyan rounded-lg text-xs text-teal mb-6">
                 <Lock size={12} />
-                <span>Secure payment powered by XentriPay</span>
+                <span>Secure payment powered by IntouchPay</span>
               </div>
 
               <div className="flex gap-3">
@@ -684,7 +686,7 @@ export default function PatientVaultPage() {
 
               <div className="flex items-center gap-2 px-3 py-2 bg-pale-cyan rounded-lg text-xs text-teal mb-6">
                 <Lock size={12} />
-                <span>XentriPay will send a Mobile Money approval prompt to {phone}.</span>
+                <span>IntouchPay will send a Mobile Money approval prompt to {phone}.</span>
               </div>
 
               {paymentStatus && (

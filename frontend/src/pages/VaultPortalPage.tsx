@@ -494,13 +494,17 @@ export default function VaultPortalPage() {
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.message || "Payment initiation failed.");
       const paymentId = result.data.paymentId;
-      for (let i = 0; i < 6; i++) {
-        await new Promise((resolve) => window.setTimeout(resolve, 5000));
+      for (let i = 0; i < 12; i++) {
+        await new Promise((resolve) => window.setTimeout(resolve, i === 0 ? 3000 : 5000));
         const check = await fetch(`${API_URL}/vault/payment/${paymentId}/status`, {
           headers: getHeaders(),
         });
         const checkResult = await check.json();
-        if (checkResult.success && checkResult.data.status === "SUCCESS") {
+        const status = checkResult?.status ?? checkResult?.data?.status;
+        if (checkResult.success && status === "FAILED") {
+          throw new Error(checkResult.message || "The payment was declined or timed out.");
+        }
+        if (checkResult.success && status === "SUCCESS") {
           setNotice("Payment confirmed. Your Premium Vault is now active.");
           await fetchDashboard();
           setIsPaying(false);

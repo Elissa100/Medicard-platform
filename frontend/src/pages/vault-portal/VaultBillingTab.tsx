@@ -98,7 +98,7 @@ export default function VaultBillingTab({
               )}
             </button>
             <p className="text-[12px] text-[#7A8D9B] text-center">
-              Securely processed via XentriPay Rwanda. You will receive a push prompt on your phone.
+              Securely processed via IntouchPay Rwanda. You will receive a push prompt on your phone.
             </p>
           </div>
         )}
