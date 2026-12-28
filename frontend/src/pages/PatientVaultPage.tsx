@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Check, X, ArrowRight, Lock, CheckCircle2, LoaderCircle, ShieldCheck, RefreshCw } from "lucide-react";
 import { landingConfig } from "../data/landing";
+import { fetchLiveVaultPlans, VAULT_PLANS, type VaultPlan } from "../config/plans";
 
 const API_URL = import.meta.env.VITE_API_URL || "https://medicard-platform.onrender.com/api/v1";
 const AUTH_TOKEN_KEY = "medcard_auth_token";
@@ -26,6 +27,11 @@ export default function PatientVaultPage() {
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
   const [resendDisabled, setResendDisabled] = useState(false);
   const [resendCountdown, setResendCountdown] = useState(0);
+  const [livePlans, setLivePlans] = useState<Record<"BASIC" | "PREMIUM", VaultPlan>>(VAULT_PLANS);
+
+  useEffect(() => {
+    fetchLiveVaultPlans().then(setLivePlans);
+  }, []);
 
   const loginPatient = async (loginEmail: string, loginPassword: string) => {
     const response = await fetch(`${API_URL}/auth/patient/login`, {
@@ -418,9 +424,11 @@ export default function PatientVaultPage() {
               </div>
 
               <div className="grid md:grid-cols-2 gap-6">
-                {landingConfig.patientVault.pricing.map((plan: any) => (
+                {[livePlans.BASIC, livePlans.PREMIUM]
+                  .filter((p) => p.isActive)
+                  .map((plan) => (
                   <div
-                    key={plan.name}
+                    key={plan.id}
                     onClick={() => handleSelectPlan(plan.name)}
                     className={`relative p-6 rounded-xl cursor-pointer transition-all hover:shadow-lg ${
                       plan.featured
@@ -441,14 +449,14 @@ export default function PatientVaultPage() {
                     )}
                     <div className="mb-4">
                       <span className="text-4xl font-bold leading-none">
-                        {plan.price}
+                        {plan.amountRwf.toLocaleString("en-US")}
                       </span>
                       <span className={plan.featured ? "text-soft-text-on-navy" : "text-muted-text"}>
-                        {" "}{plan.period}
+                        {" "}RWF {plan.period}
                       </span>
                     </div>
                     <ul className="space-y-2 mb-4">
-                      {plan.features.slice(0, 4).map((feature: any, index: number) => (
+                      {plan.features.slice(0, 4).map((feature, index) => (
                         <li key={index} className="flex items-center gap-2 text-sm">
                           {feature.active ? (
                             <Check size={16} className={plan.featured ? "text-teal flex-shrink-0" : "text-teal flex-shrink-0"} />
@@ -679,7 +687,9 @@ export default function PatientVaultPage() {
                 <div className="border-t border-border pt-3 flex justify-between">
                   <span className="font-semibold text-navy">Total</span>
                   <span className="font-bold text-navy">
-                    {selectedPlan === "Premium" || selectedPlan === "Premium Vault" ? "1,000 RWF" : "500 RWF"}
+                    {selectedPlan === "Premium" || selectedPlan === "Premium Vault"
+                      ? `${livePlans.PREMIUM.price} (${livePlans.PREMIUM.period})`
+                      : `${livePlans.BASIC.price} (${livePlans.BASIC.period})`}
                   </span>
                 </div>
               </div>

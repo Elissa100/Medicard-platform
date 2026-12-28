@@ -24,6 +24,7 @@ import VaultNotificationsTab from "./vault-portal/VaultNotificationsTab";
 import VaultFamilyTab from "./vault-portal/VaultFamilyTab";
 import VaultProfileTab from "./vault-portal/VaultProfileTab";
 import VaultBillingTab from "./vault-portal/VaultBillingTab";
+import { fetchLiveVaultPlans, VAULT_PLANS, type VaultPlan } from "../config/plans";
 
 import {
   BookAppointmentModal,
@@ -75,6 +76,11 @@ export default function VaultPortalPage() {
   const [cancellingAppointmentId, setCancellingAppointmentId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [livePlans, setLivePlans] = useState<Record<"BASIC" | "PREMIUM", VaultPlan>>(VAULT_PLANS);
+
+  useEffect(() => {
+    fetchLiveVaultPlans().then(setLivePlans);
+  }, []);
 
   const token = localStorage.getItem(AUTH_TOKEN_KEY);
 
@@ -728,6 +734,7 @@ export default function VaultPortalPage() {
         {activeTab === "billing" && (
           <VaultBillingTab
             subscription={subscription}
+            plans={livePlans}
             isPremium={isPremium}
             isPaying={isPaying}
             paymentPhone={paymentPhone}

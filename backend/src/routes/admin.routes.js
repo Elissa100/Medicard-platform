@@ -25,6 +25,7 @@ router.patch("/cards/:cardUid/status", requirePlatformAdmin("cards"), adminContr
 
 // Plans
 router.get("/plans", requirePlatformAdmin("plans"), adminController.getPlans);
+router.patch("/plans/:planId", requirePlatformAdmin("plans"), adminController.updatePlan);
 
 // Finance (strict finance permission check)
 router.get("/finance/overview", requirePlatformAdmin("finance"), adminController.getFinanceOverview);

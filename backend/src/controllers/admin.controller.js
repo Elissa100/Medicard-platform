@@ -138,6 +138,20 @@ export async function getPlans(req, res) {
   }
 }
 
+export async function updatePlan(req, res) {
+  try {
+    const data = await adminService.updatePlan(
+      req.params.planId,
+      req.body || {},
+      req.user,
+      getContext(req)
+    );
+    res.json({ success: true, data, message: "Vault plan updated successfully" });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ success: false, message: error.message });
+  }
+}
+
 export async function getFinanceOverview(req, res) {
   try {
     const data = await adminService.getFinanceOverview();

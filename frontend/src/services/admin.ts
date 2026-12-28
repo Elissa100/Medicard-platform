@@ -128,6 +128,25 @@ export async function fetchPlans() {
   return adminFetch("/plans");
 }
 
+export async function updatePlan(
+  planId: string,
+  payload: {
+    name?: string;
+    displayName?: string;
+    priceRwf?: number;
+    billingCycle?: "one_time" | "monthly" | "yearly";
+    durationDays?: number | null;
+    description?: string;
+    features?: string[];
+    isActive?: boolean;
+  }
+) {
+  return adminFetch(`/plans/${encodeURIComponent(planId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function fetchFinanceOverview() {
   return adminFetch("/finance/overview");
 }

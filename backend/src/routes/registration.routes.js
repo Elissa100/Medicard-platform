@@ -1,5 +1,6 @@
 import express from 'express';
 import {
+  getVaultPlans,
   register,
   verify,
   initiatePayment,
@@ -9,6 +10,13 @@ import {
 } from '../controllers/registration.controller.js';
 
 const router = express.Router();
+
+/**
+ * @route   GET /api/v1/registration/plans
+ * @desc    Get current public Vault plans and pricing
+ * @access  Public
+ */
+router.get('/plans', getVaultPlans);
 
 /**
  * @route   POST /api/v1/registration/register

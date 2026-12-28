@@ -1,10 +1,11 @@
 import { CreditCard, CheckCircle2, LoaderCircle } from "lucide-react";
 import type { VaultSubscription } from "./types";
-import { VAULT_PLANS } from "../../config/plans";
+import { VAULT_PLANS, type VaultPlan } from "../../config/plans";
 import { PageHeader, Card, StatusBadge } from "./components/ui";
 
 export interface VaultBillingTabProps {
   subscription: VaultSubscription | null;
+  plans?: Record<"BASIC" | "PREMIUM", VaultPlan>;
   isPremium: boolean;
   isPaying: boolean;
   paymentPhone: string;
@@ -14,17 +15,21 @@ export interface VaultBillingTabProps {
 
 export default function VaultBillingTab({
   subscription,
+  plans = VAULT_PLANS,
   isPremium,
   isPaying,
   paymentPhone,
   onPaymentPhoneChange,
   onUpgradePlan,
 }: VaultBillingTabProps) {
+  const activePlan = isPremium ? plans.PREMIUM : plans.BASIC;
+  const upgradePlan = plans.PREMIUM;
+
   return (
     <div className="space-y-4 max-w-2xl">
       <PageHeader
         title="Plan and billing"
-        description="Manage your MedCard Patient Vault subscription tier"
+        description="Manage your MedCard Patient Vault plan"
       />
 
       <Card title="Current plan">
@@ -33,11 +38,10 @@ export default function VaultBillingTab({
           <div>
             <span className="text-[12px] text-[#7A8D9B] block mb-0.5">Active tier</span>
             <h3 className="text-[22px] font-semibold text-[#0F2942] leading-none">
-              {isPremium ? VAULT_PLANS.PREMIUM.displayName : VAULT_PLANS.BASIC.displayName}
+              {activePlan.displayName}
             </h3>
             <p className="text-[13px] text-[#475B6B] mt-1">
-              {isPremium ? VAULT_PLANS.PREMIUM.price : VAULT_PLANS.BASIC.price}{" "}
-              {VAULT_PLANS.BASIC.period}
+              {activePlan.price} {activePlan.period}
             </p>
           </div>
           <StatusBadge
@@ -56,13 +60,13 @@ export default function VaultBillingTab({
           <div className="pt-4 space-y-4">
             <div>
               <h4 className="text-[14px] font-semibold text-[#0F2942]">
-                Upgrade to {VAULT_PLANS.PREMIUM.displayName}
+                Upgrade to {upgradePlan.displayName}
               </h4>
-              <p className="text-[13px] text-[#475B6B] mt-0.5">{VAULT_PLANS.PREMIUM.subtitle}</p>
+              <p className="text-[13px] text-[#475B6B] mt-0.5">{upgradePlan.subtitle}</p>
               <p className="text-[22px] font-semibold text-[#0F2942] mt-2 leading-none">
-                {VAULT_PLANS.PREMIUM.price}
+                {upgradePlan.price}
                 <span className="text-[13px] font-normal text-[#7A8D9B] ml-1">
-                  {VAULT_PLANS.BASIC.period}
+                  {upgradePlan.period}
                 </span>
               </p>
             </div>
@@ -93,7 +97,7 @@ export default function VaultBillingTab({
               ) : (
                 <>
                   <CreditCard size={15} className="text-white" />
-                  <span>Pay with Mobile Money ({VAULT_PLANS.PREMIUM.price})</span>
+                  <span>Pay with Mobile Money ({upgradePlan.price})</span>
                 </>
               )}
             </button>

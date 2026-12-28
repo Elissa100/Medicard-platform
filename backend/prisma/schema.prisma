@@ -1516,6 +1516,20 @@ model PatientVaultPayment {
   @@index([patientId, status])
 }
 
+model VaultPlanConfig {
+  id           String   @id
+  name         String
+  displayName  String
+  priceRwf     Int
+  billingCycle String   @default("one_time")
+  durationDays Int?
+  description  String?
+  features     Json?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
 /**
  * |--------------------------------------------------------------------------
  * | SYSTEM 2: PATIENT VAULT CLINIC MODELS

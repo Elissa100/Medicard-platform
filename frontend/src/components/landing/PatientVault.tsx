@@ -1,9 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, X, ChevronDown, ChevronUp } from "lucide-react";
 import { landingConfig } from "../../data/landing";
+import { fetchLiveVaultPlans, VAULT_PLANS, type VaultPlan } from "../../config/plans";
 
 export function PatientVault() {
   const [showPlans, setShowPlans] = useState(false);
+  const [livePlans, setLivePlans] = useState<Record<"BASIC" | "PREMIUM", VaultPlan>>(VAULT_PLANS);
+
+  useEffect(() => {
+    fetchLiveVaultPlans().then(setLivePlans);
+  }, []);
+
+  const pricingCards = [livePlans.BASIC, livePlans.PREMIUM].filter((p) => p.isActive);
 
   return (
     <section id="patient-vault" className="scroll-mt-[72px] md:scroll-mt-[88px] py-16 md:py-24 bg-white">
@@ -74,7 +82,7 @@ export function PatientVault() {
 
           {!showPlans && (
             <p className="text-xs text-muted-text mt-4">
-              Click &ldquo;Get Started with Patient Vault&rdquo; to view subscription tiers (starting from 1,000 RWF /mo).
+              Click &ldquo;Get Started with Patient Vault&rdquo; to view plans (starting from {livePlans.BASIC.price} {livePlans.BASIC.period}).
             </p>
           )}
         </div>
@@ -85,14 +93,14 @@ export function PatientVault() {
             <div className="text-center mb-8">
               <h3 className="text-xl sm:text-2xl font-bold text-navy">Choose Your Vault Plan</h3>
               <p className="text-sm text-body-text mt-1">
-                Transparent pricing with no long-term commitment. Cancel or upgrade anytime.
+                Transparent pricing with no hidden fees. Upgrade anytime.
               </p>
             </div>
 
             <div className="grid md:grid-cols-2 gap-8 lg:gap-12 max-w-[900px] mx-auto">
-              {landingConfig.patientVault.pricing.map((plan) => (
+              {pricingCards.map((plan) => (
                 <div
-                  key={plan.name}
+                  key={plan.id}
                   className={`relative p-6 sm:p-8 rounded-[32px] h-full flex flex-col ${
                     plan.featured
                       ? "bg-navy text-white border-2 border-teal"
@@ -113,10 +121,10 @@ export function PatientVault() {
                   )}
                   <div className="mb-6">
                     <span className="text-[48px] sm:text-[64px] font-bold leading-none">
-                      {plan.price}
+                      {plan.amountRwf.toLocaleString("en-US")}
                     </span>
                     <span className={plan.featured ? "text-soft-text-on-navy" : "text-muted-text"}>
-                      {" "}{plan.period}
+                      {" "}RWF {plan.period}
                     </span>
                   </div>
 

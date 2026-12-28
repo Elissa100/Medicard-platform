@@ -3,6 +3,10 @@ import {
   getBalance as getIntouchBalance,
   requestDeposit as requestIntouchDeposit,
 } from "./intouchpay.service.js";
+import {
+  getPublicVaultPlans,
+  updateVaultPlanConfig,
+} from "./vault-plan.service.js";
 
 function normalizeRwandaPhone(phone) {
   const digits = String(phone || "").replace(/\D/g, "");
@@ -450,7 +454,8 @@ export async function updateCardStatus(cardUid, status, adminUser, context = {})
 }
 
 export async function getPlans() {
-  const [basicCount, premiumCount] = await Promise.all([
+  const [planConfigs, basicCount, premiumCount] = await Promise.all([
+    getPublicVaultPlans(),
     prisma.patientSubscription.count({
       where: {
         plan: { in: ["BASIC", "Basic", "STANDARD", "Standard"] },
@@ -465,39 +470,33 @@ export async function getPlans() {
     }),
   ]);
 
+  const counts = { BASIC: basicCount, PREMIUM: premiumCount };
+
   return {
-    plans: [
-      {
-        id: "BASIC",
-        name: "Basic",
-        priceRwf: 500,
-        billingCycle: "one_time",
-        description: "Essential personal health vault for individuals.",
-        activeSubscribers: basicCount,
-        features: [
-          "Secure personal medical records",
-          "Digital prescriptions and lab results",
-          "Appointment scheduling",
-          "Emergency summary access",
-        ],
-      },
-      {
-        id: "PREMIUM",
-        name: "Premium",
-        priceRwf: 1000,
-        billingCycle: "one_time",
-        description: "Complete vault with family profiles and connected NFC card.",
-        activeSubscribers: premiumCount,
-        features: [
-          "All Basic plan features",
-          "Connected MedCard NFC physical card",
-          "Family and dependent profiles",
-          "Priority clinic booking support",
-          "Direct consultation notes history",
-        ],
-      },
-    ],
+    plans: planConfigs.map((plan) => ({
+      ...plan,
+      activeSubscribers: counts[plan.id] ?? 0,
+    })),
   };
+}
+
+export async function updatePlan(planId, payload, adminUser, context = {}) {
+  const updated = await updateVaultPlanConfig(planId, payload);
+
+  await logAdminAction(
+    adminUser,
+    "VAULT_PLAN_UPDATED",
+    {
+      planId: updated.id,
+      priceRwf: updated.priceRwf,
+      billingCycle: updated.billingCycle,
+      durationDays: updated.durationDays,
+      isActive: updated.isActive,
+    },
+    context
+  );
+
+  return updated;
 }
 
 export async function getFinanceOverview() {

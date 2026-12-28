@@ -7,11 +7,7 @@ import {
   requestPayment as requestIntouchPayment,
   getTransactionStatus as getIntouchTransactionStatus,
 } from './intouchpay.service.js';
-
-const VAULT_PLAN_PRICES = {
-  BASIC: 500,
-  PREMIUM: 1000,
-};
+import { getVaultPlanById } from './vault-plan.service.js';
 
 const adapter = new PrismaPg({
   connectionString: process.env.DATABASE_URL,
@@ -223,6 +219,12 @@ function mapIntouchOutcome(result, attemptCreatedAt = null) {
 
 async function finalizeVaultPayment(attempt, outcome) {
   if (outcome === 'SUCCESS') {
+    const planConfig = await getVaultPlanById(attempt.plan);
+    const subscriptionEndDate =
+      planConfig && planConfig.billingCycle !== 'one_time' && planConfig.durationDays
+        ? new Date(Date.now() + planConfig.durationDays * 24 * 60 * 60 * 1000)
+        : null;
+
     const subscription = await prisma.$transaction(async (tx) => {
       const claim = await tx.patientVaultPayment.updateMany({
         where: {
@@ -277,7 +279,7 @@ async function finalizeVaultPayment(attempt, outcome) {
           paymentMethod: attempt.paymentMethod,
           paymentReference: attempt.customerReference,
           startDate: new Date(),
-          endDate: null,
+          endDate: subscriptionEndDate,
           status: 'ACTIVE',
         },
       });
@@ -318,8 +320,12 @@ async function finalizeVaultPayment(attempt, outcome) {
  * Start an IntouchPay Mobile Money collection for a verified patient.
  */
 export async function initiateVaultPayment(patientId, plan, paymentMethod, paymentPhone) {
-  const amount = VAULT_PLAN_PRICES[plan];
-  if (!amount) throw new Error('Invalid vault plan');
+  const normalizedPlan = String(plan || '').toUpperCase();
+  const planConfig = await getVaultPlanById(normalizedPlan);
+  if (!planConfig || !planConfig.isActive) {
+    throw new Error('Invalid or inactive vault plan');
+  }
+  const amount = planConfig.priceRwf;
   if (paymentMethod !== 'MOBILE_MONEY') {
     throw new Error('Invalid payment method');
   }

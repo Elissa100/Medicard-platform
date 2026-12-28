@@ -6,6 +6,17 @@ import {
   getPatientSubscription,
   getRegistrationDetails as lookupRegistrationDetails,
 } from '../services/registration.service.js';
+import { getPublicVaultPlans } from '../services/vault-plan.service.js';
+
+export async function getVaultPlans(req, res) {
+  try {
+    const plans = await getPublicVaultPlans();
+    res.status(200).json({ success: true, data: { plans } });
+  } catch (error) {
+    console.error('Get vault plans error:', error);
+    res.status(500).json({ success: false, message: 'Failed to load vault plans' });
+  }
+}
 
 /**
  * Register a new patient
