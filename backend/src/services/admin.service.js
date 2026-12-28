@@ -470,8 +470,8 @@ export async function getPlans() {
       {
         id: "BASIC",
         name: "Basic",
-        priceRwf: 1000,
-        billingCycle: "monthly",
+        priceRwf: 500,
+        billingCycle: "one_time",
         description: "Essential personal health vault for individuals.",
         activeSubscribers: basicCount,
         features: [
@@ -484,8 +484,8 @@ export async function getPlans() {
       {
         id: "PREMIUM",
         name: "Premium",
-        priceRwf: 2000,
-        billingCycle: "monthly",
+        priceRwf: 1000,
+        billingCycle: "one_time",
         description: "Complete vault with family profiles and connected NFC card.",
         activeSubscribers: premiumCount,
         features: [

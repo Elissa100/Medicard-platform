@@ -373,7 +373,7 @@ export default function AdminFinancePage() {
             </h3>
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-[#0B1F3A]">Basic vault (1,000 RWF/mo)</span>
+                <span className="text-sm font-medium text-[#0B1F3A]">Basic vault (500 RWF one-time)</span>
                 <span className="text-sm font-semibold text-[#0B1F3A]">
                   {isLoading ? "—" : formatRwf(overview?.byPlan.Basic ?? 0)}
                 </span>
@@ -392,7 +392,7 @@ export default function AdminFinancePage() {
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-[#E4EBF0]">
-                <span className="text-sm font-medium text-[#0B1F3A]">Premium vault (2,000 RWF/mo)</span>
+                <span className="text-sm font-medium text-[#0B1F3A]">Premium vault (1,000 RWF one-time)</span>
                 <span className="text-sm font-semibold text-[#0B1F3A]">
                   {isLoading ? "—" : formatRwf(overview?.byPlan.Premium ?? 0)}
                 </span>

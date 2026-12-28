@@ -1,4 +1,4 @@
-// Vault plan pricing (1,000 / 2,000 RWF)
+// Vault plan pricing (500 / 1,000 RWF one-time)
 export interface PlanFeature {
   text: string;
   active: boolean;
@@ -21,9 +21,9 @@ export const VAULT_PLANS: Record<"BASIC" | "PREMIUM", VaultPlan> = {
     id: "BASIC",
     name: "Basic",
     displayName: "Basic Vault",
-    price: "1,000 RWF",
-    amountRwf: 1000,
-    period: "/ month",
+    price: "500 RWF",
+    amountRwf: 500,
+    period: "one-time",
     subtitle: "Essential personal digital health record access and clinic history.",
     featured: false,
     features: [
@@ -38,9 +38,9 @@ export const VAULT_PLANS: Record<"BASIC" | "PREMIUM", VaultPlan> = {
     id: "PREMIUM",
     name: "Premium",
     displayName: "Premium Vault",
-    price: "2,000 RWF",
-    amountRwf: 2000,
-    period: "/ month",
+    price: "1,000 RWF",
+    amountRwf: 1000,
+    period: "one-time",
     subtitle: "Complete family health management, laboratory reports, and digital document storage.",
     featured: true,
     features: [

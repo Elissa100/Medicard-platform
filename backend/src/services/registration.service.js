@@ -9,8 +9,8 @@ import {
 } from './intouchpay.service.js';
 
 const VAULT_PLAN_PRICES = {
-  BASIC: 1000,
-  PREMIUM: 2000,
+  BASIC: 500,
+  PREMIUM: 1000,
 };
 
 const adapter = new PrismaPg({
@@ -255,7 +255,7 @@ async function finalizeVaultPayment(attempt, outcome) {
         where: {
           patientId: attempt.patientId,
           status: 'ACTIVE',
-          endDate: { gte: new Date() },
+          OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
         },
       });
       if (activeSubscription) {
@@ -277,7 +277,7 @@ async function finalizeVaultPayment(attempt, outcome) {
           paymentMethod: attempt.paymentMethod,
           paymentReference: attempt.customerReference,
           startDate: new Date(),
-          endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          endDate: null,
           status: 'ACTIVE',
         },
       });
@@ -342,7 +342,7 @@ export async function initiateVaultPayment(patientId, plan, paymentMethod, payme
       where: {
         patientId,
         status: 'ACTIVE',
-        endDate: { gte: new Date() },
+        OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
       },
     });
     if (activeSubscription && !(activeSubscription.plan === 'BASIC' && plan === 'PREMIUM')) {
@@ -569,7 +569,7 @@ export async function getPatientSubscription(patientId) {
     where: {
       patientId,
       status: 'ACTIVE',
-      endDate: { gte: new Date() },
+      OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
     },
     orderBy: { createdAt: 'desc' },
   });

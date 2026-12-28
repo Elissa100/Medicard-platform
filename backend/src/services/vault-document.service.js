@@ -53,7 +53,7 @@ async function assertPremium(patientId) {
       patientId,
       plan: "PREMIUM",
       status: "ACTIVE",
-      endDate: { gte: new Date() },
+      OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
     },
     select: { id: true },
   });

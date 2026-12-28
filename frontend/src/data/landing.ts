@@ -112,8 +112,8 @@ export const landingConfig = {
       {
         name: "Basic",
         subtitle: "For essential record retrieval and clinic history access.",
-        price: "1,000",
-        period: "RWF /mo",
+        price: "500",
+        period: "RWF one-time",
         description: null,
         features: [
           { text: "Secure Patient Vault", active: true },
@@ -127,8 +127,8 @@ export const landingConfig = {
       {
         name: "Premium",
         subtitle: "Complete family health management and document storage.",
-        price: "2,000",
-        period: "RWF /mo",
+        price: "1,000",
+        period: "RWF one-time",
         description: null,
         features: [
           { text: "Includes everything in Basic", active: true },

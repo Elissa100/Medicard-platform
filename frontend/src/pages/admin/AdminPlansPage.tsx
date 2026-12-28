@@ -109,7 +109,9 @@ export default function AdminPlansPage() {
                       <span className="text-3xl font-bold text-[#0B1F3A]">
                         {formatRwf(plan.priceRwf)}
                       </span>
-                      <span className="text-xs text-[#7A8D9B] ml-1.5">/ month</span>
+                      <span className="text-xs text-[#7A8D9B] ml-1.5">
+                        {plan.billingCycle === "one_time" ? "one-time" : "/ month"}
+                      </span>
                     </div>
                     <div className="text-right">
                       <div className="flex items-center gap-1 text-xs text-[#7A8D9B]">

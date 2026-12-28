@@ -67,7 +67,11 @@ export async function getVaultDashboard(ownerId) {
       },
     }),
     prisma.patientSubscription.findFirst({
-      where: { patientId: ownerId, status: "ACTIVE", endDate: { gte: new Date() } },
+      where: {
+        patientId: ownerId,
+        status: "ACTIVE",
+        OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
+      },
       orderBy: { createdAt: "desc" },
     }),
   ]);
