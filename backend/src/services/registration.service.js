@@ -403,6 +403,12 @@ export async function initiateVaultPayment(patientId, plan, paymentMethod, payme
       amount,
       mobilePhone: phone.international,
       requestTransactionId: customerReference,
+      meta: {
+        initiatedBy: patient.email,
+        actorId: patient.id,
+        source: 'VAULT_CHECKOUT',
+        reason: `Patient Vault ${normalizedPlan}`,
+      },
     });
 
     const responseCode =

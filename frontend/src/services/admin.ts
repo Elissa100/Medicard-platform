@@ -153,6 +153,7 @@ export async function fetchFinanceOverview() {
 
 export async function fetchFinanceTransactions(params: {
   search?: string;
+  type?: string;
   status?: string;
   plan?: string;
   paymentMethod?: string;
@@ -170,7 +171,7 @@ export async function fetchFinanceTransactions(params: {
 }
 
 export async function fetchFinanceTransactionDetail(id: string) {
-  return adminFetch(`/finance/transactions/${id}`);
+  return adminFetch(`/finance/transactions/${encodeURIComponent(id)}`);
 }
 
 export async function downloadFinanceExport(params: Record<string, string> = {}) {

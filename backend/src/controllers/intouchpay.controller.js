@@ -4,6 +4,7 @@ import {
   getTransactionStatus,
   requestDeposit,
   parseCallbackPayload,
+  recordWebhookTransaction,
 } from "../services/intouchpay.service.js";
 import { processIntouchVaultCallback } from "../services/registration.service.js";
 
@@ -42,6 +43,12 @@ export const initiatePayment = async (req, res, next) => {
       requestTransactionId:
         body.requestTransactionId ?? body.requesttransactionid,
       callbackUrl: body.callbackUrl ?? body.callbackurl,
+      meta: {
+        initiatedBy: req.user?.email || "admin-api",
+        actorId: req.user?.id || null,
+        source: "ADMIN_API",
+        reason: body.reason || "Admin API collection",
+      },
     });
 
     res.status(202).json({
@@ -99,6 +106,11 @@ export const initiateDeposit = async (req, res, next) => {
       withdrawCharge:
         body.withdrawCharge ?? body.withdrawcharge,
       sid: body.sid,
+      meta: {
+        initiatedBy: req.user?.email || "admin-api",
+        actorId: req.user?.id || null,
+        source: "ADMIN_API",
+      },
     });
 
     res.status(200).json({
@@ -119,6 +131,7 @@ export const initiateDeposit = async (req, res, next) => {
 export const handleWebhook = async (req, res, next) => {
   try {
     const parsed = parseCallbackPayload(req.body);
+    await recordWebhookTransaction(parsed);
     const outcome = await processIntouchVaultCallback(parsed);
 
     console.info("[IntouchPay Webhook]", {

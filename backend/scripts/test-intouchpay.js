@@ -16,7 +16,11 @@ if (action === "balance") {
 } else if (action === "payment") {
   const mobilePhone = process.argv[3] || "250781234567";
   const amount = Number(process.argv[4] || 100);
-  const res = await requestPayment({ amount, mobilePhone });
+  const res = await requestPayment({
+    amount,
+    mobilePhone,
+    meta: { initiatedBy: "cli-script", source: "CLI", reason: "CLI payment test" },
+  });
   console.log("Request Payment:", JSON.stringify(res, null, 2));
 } else if (action === "status") {
   const requestTransactionId = process.argv[3];
@@ -29,8 +33,13 @@ if (action === "balance") {
 } else if (action === "deposit") {
   const mobilePhone = process.argv[3] || "250781234567";
   const amount = Number(process.argv[4] || 100);
-  const reason = process.argv[5] || "MedCard sandbox deposit test";
-  const res = await requestDeposit({ amount, mobilePhone, reason });
+  const reason = process.argv[5] || "MedCard CLI deposit test";
+  const res = await requestDeposit({
+    amount,
+    mobilePhone,
+    reason,
+    meta: { initiatedBy: "cli-script", source: "CLI" },
+  });
   console.log("Request Deposit:", JSON.stringify(res, null, 2));
 } else if (action === "callback") {
   const sample = {

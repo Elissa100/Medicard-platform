@@ -513,7 +513,9 @@ export async function getFinanceOverview() {
       },
     }),
     prisma.securityAuditLog.findMany({
-      where: { action: "PLATFORM_FUNDS_WITHDRAWN" },
+      where: {
+        action: { in: ["PLATFORM_FUNDS_WITHDRAWN", "PLATFORM_WITHDRAWAL_FAILED"] },
+      },
       orderBy: { createdAt: "desc" },
       take: 15,
     }),
@@ -574,6 +576,7 @@ export async function getFinanceOverview() {
 
   const recentWithdrawals = withdrawalLogs.map((log) => {
     const meta = log.metadata && typeof log.metadata === "object" ? log.metadata : {};
+    const isFailed = log.action === "PLATFORM_WITHDRAWAL_FAILED";
     return {
       id: log.id,
       reference: meta.reference || "—",
@@ -583,7 +586,8 @@ export async function getFinanceOverview() {
       telco: meta.telco || "MOMO",
       phone: meta.phone || "—",
       reason: meta.reason || "Platform payout",
-      status: meta.status || "COMPLETED",
+      status: meta.status || (isFailed ? "FAILED" : "COMPLETED"),
+      errorMessage: meta.gatewayMessage || meta.error || null,
       initiatedBy: log.email || "admin",
       createdAt: log.createdAt,
     };
@@ -606,70 +610,74 @@ export async function getFinanceOverview() {
   };
 }
 
+function normalizeLedgerStatus(rawStatus) {
+  const s = String(rawStatus || "").trim().toUpperCase();
+  if (["COMPLETED", "SUCCESS", "SUCCESSFUL"].includes(s)) return "COMPLETED";
+  if (["FAILED", "CANCELLED", "EXPIRED"].includes(s)) return "FAILED";
+  if (["REFUNDED"].includes(s)) return "REFUNDED";
+  return "PENDING";
+}
+
+function getTypeLabel(type) {
+  switch (type) {
+    case "VAULT_PAYMENT":
+      return "Vault Subscription";
+    case "WITHDRAWAL":
+      return "Withdrawal";
+    case "GATEWAY_COLLECTION":
+      return "Gateway Collection";
+    case "GATEWAY_DISBURSEMENT":
+      return "Gateway Payout";
+    case "CLINIC_PAYMENT":
+      return "Clinic Payment";
+    case "WALLET_CREDIT":
+      return "Wallet Top-up";
+    case "WALLET_DEBIT":
+      return "Wallet Spend";
+    case "WALLET_REFUND":
+      return "Wallet Refund";
+    default:
+      return type;
+  }
+}
+
+function buildDateFilter(startDate, endDate) {
+  if (!startDate && !endDate) return undefined;
+  const createdAt = {};
+  if (startDate) createdAt.gte = new Date(startDate);
+  if (endDate) {
+    const e = new Date(endDate);
+    e.setHours(23, 59, 59, 999);
+    createdAt.lte = e;
+  }
+  return createdAt;
+}
+
 export async function getFinanceTransactions({
   search,
-  status,
-  plan,
-  paymentMethod,
+  type = "ALL",
+  status = "ALL",
+  plan = "ALL",
+  paymentMethod = "ALL",
   startDate,
   endDate,
   page = 1,
-  limit = 20,
+  limit = 25,
 }) {
-  const skip = (Math.max(1, Number(page)) - 1) * Number(limit);
-  const where = {};
+  const dateFilter = buildDateFilter(startDate, endDate);
+  const createdWhere = dateFilter ? { createdAt: dateFilter } : {};
 
-  if (status && status !== "ALL") {
-    if (status === "COMPLETED") {
-      where.status = { in: ["COMPLETED", "SUCCESS", "SUCCESSFUL"] };
-    } else if (status === "PENDING") {
-      where.status = { in: ["PENDING", "INITIATING", "PROCESSING"] };
-    } else {
-      where.status = status;
-    }
-  }
-
-  if (plan && plan !== "ALL") {
-    where.plan = { contains: plan, mode: "insensitive" };
-  }
-
-  if (paymentMethod && paymentMethod !== "ALL") {
-    where.paymentMethod = paymentMethod;
-  }
-
-  if (startDate || endDate) {
-    where.createdAt = {};
-    if (startDate) where.createdAt.gte = new Date(startDate);
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      where.createdAt.lte = e;
-    }
-  }
-
-  if (search && search.trim()) {
-    const s = search.trim();
-    where.OR = [
-      { customerReference: { contains: s, mode: "insensitive" } },
-      { gatewayReference: { contains: s, mode: "insensitive" } },
-      {
-        patient: {
-          OR: [
-            { patientNumber: { contains: s, mode: "insensitive" } },
-            { firstName: { contains: s, mode: "insensitive" } },
-            { lastName: { contains: s, mode: "insensitive" } },
-          ],
-        },
-      },
-    ];
-  }
-
-  const [payments, total] = await Promise.all([
+  const [
+    vaultPayments,
+    withdrawalLogs,
+    gatewayLogs,
+    clinicPayments,
+    walletTxs,
+  ] = await Promise.all([
     prisma.patientVaultPayment.findMany({
-      where,
-      skip,
-      take: Number(limit),
+      where: createdWhere,
       orderBy: { createdAt: "desc" },
+      take: 300,
       include: {
         patient: {
           select: {
@@ -677,73 +685,563 @@ export async function getFinanceTransactions({
             patientNumber: true,
             firstName: true,
             lastName: true,
+            email: true,
           },
         },
       },
     }),
-    prisma.patientVaultPayment.count({ where }),
+    prisma.securityAuditLog.findMany({
+      where: {
+        ...createdWhere,
+        action: { in: ["PLATFORM_FUNDS_WITHDRAWN", "PLATFORM_WITHDRAWAL_FAILED"] },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 300,
+    }),
+    prisma.gatewayTransactionLog
+      .findMany({
+        where: createdWhere,
+        orderBy: { createdAt: "desc" },
+        take: 300,
+      })
+      .catch(() => []),
+    prisma.payment.findMany({
+      where: createdWhere,
+      orderBy: { createdAt: "desc" },
+      take: 300,
+      include: {
+        patient: {
+          select: {
+            id: true,
+            patientNumber: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+          },
+        },
+        charge: {
+          select: {
+            description: true,
+            service: { select: { name: true } },
+            encounter: {
+              select: {
+                facility: { select: { name: true } },
+              },
+            },
+          },
+        },
+      },
+    }),
+    prisma.walletTransaction.findMany({
+      where: createdWhere,
+      orderBy: { createdAt: "desc" },
+      take: 300,
+      include: {
+        wallet: {
+          select: {
+            patient: {
+              select: {
+                id: true,
+                patientNumber: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+              },
+            },
+          },
+        },
+      },
+    }),
   ]);
 
-  const sanitized = payments.map((p) => ({
-    id: p.id,
-    customerReference: p.customerReference,
-    gatewayReference: p.gatewayReference ? `REF-${p.gatewayReference.slice(-6)}` : "—",
-    plan: p.plan,
-    amount: p.amount,
-    currency: p.currency,
-    paymentMethod: p.paymentMethod,
-    maskedPhone: maskPhone(p.phone),
-    status: p.status,
-    patientName: p.patient ? `${p.patient.firstName} ${p.patient.lastName}` : "—",
-    patientNumber: p.patient ? p.patient.patientNumber : "—",
-    createdAt: p.createdAt,
-  }));
+  const vaultRefs = new Set(vaultPayments.map((p) => p.customerReference).filter(Boolean));
+  const withdrawalRefs = new Set(
+    withdrawalLogs
+      .map((l) => (l.metadata && typeof l.metadata === "object" ? l.metadata.reference : null))
+      .filter(Boolean)
+  );
+
+  const unified = [];
+
+  for (const p of vaultPayments) {
+    const fullName = p.patient ? `${p.patient.firstName} ${p.patient.lastName}` : "Patient";
+    unified.push({
+      id: `vault:${p.id}`,
+      rawId: p.id,
+      type: "VAULT_PAYMENT",
+      typeLabel: getTypeLabel("VAULT_PAYMENT"),
+      direction: "IN",
+      source: "Patient Vault",
+      actorName: fullName,
+      actorRole: "Patient",
+      customerReference: p.customerReference,
+      gatewayReference: p.gatewayReference ? `REF-${p.gatewayReference.slice(-6)}` : "—",
+      fullGatewayReference: p.gatewayReference || "—",
+      plan: p.plan,
+      description: `${p.plan} Vault subscription`,
+      amount: Number(p.amount) || 0,
+      currency: p.currency || "RWF",
+      paymentMethod: p.paymentMethod,
+      maskedPhone: maskPhone(p.phone),
+      status: normalizeLedgerStatus(p.status),
+      rawStatus: p.status,
+      patientName: fullName,
+      patientNumber: p.patient?.patientNumber || "—",
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    });
+  }
+
+  for (const log of withdrawalLogs) {
+    const meta = log.metadata && typeof log.metadata === "object" ? log.metadata : {};
+    const isFailed = log.action === "PLATFORM_WITHDRAWAL_FAILED";
+    const status = meta.status
+      ? normalizeLedgerStatus(meta.status)
+      : isFailed
+      ? "FAILED"
+      : "COMPLETED";
+    unified.push({
+      id: `withdrawal:${log.id}`,
+      rawId: log.id,
+      type: "WITHDRAWAL",
+      typeLabel: getTypeLabel("WITHDRAWAL"),
+      direction: "OUT",
+      source: "Admin Payout",
+      actorName: log.email || "Platform Admin",
+      actorRole: "Platform Admin",
+      customerReference: meta.reference || `WD-${log.id.slice(0, 8)}`,
+      gatewayReference: meta.gatewayTransactionId
+        ? `TX-${String(meta.gatewayTransactionId).slice(-6)}`
+        : meta.referenceId || "—",
+      fullGatewayReference: meta.gatewayTransactionId || meta.referenceId || "—",
+      plan: "PAYOUT",
+      description: meta.gatewayMessage || meta.error || meta.reason || "Platform withdrawal",
+      amount: Number(meta.amount) || 0,
+      currency: "RWF",
+      paymentMethod: meta.telco ? `${meta.telco} MOMO` : "MOBILE_MONEY",
+      maskedPhone: meta.phone || "—",
+      status,
+      rawStatus: meta.gatewayStatus || (isFailed ? "FAILED" : "COMPLETED"),
+      patientName: log.email || "Platform Admin",
+      patientNumber: meta.phone || "Admin payout",
+      createdAt: log.createdAt,
+      updatedAt: log.createdAt,
+    });
+  }
+
+  for (const gw of gatewayLogs) {
+    // Avoid duplicating items already represented by Vault or Admin Withdrawal rows
+    if (vaultRefs.has(gw.requestTransactionId) || withdrawalRefs.has(gw.requestTransactionId)) {
+      continue;
+    }
+    const txType = gw.type === "DISBURSEMENT" ? "GATEWAY_DISBURSEMENT" : "GATEWAY_COLLECTION";
+    const actorRole =
+      gw.source === "CLI"
+        ? "CLI Script"
+        : gw.source === "ADMIN_API"
+        ? "Admin API"
+        : gw.source === "WEBHOOK"
+        ? "Gateway Webhook"
+        : "System";
+    unified.push({
+      id: `gateway:${gw.id}`,
+      rawId: gw.id,
+      type: txType,
+      typeLabel: getTypeLabel(txType),
+      direction: gw.direction === "OUT" ? "OUT" : "IN",
+      source: gw.source || "Direct Gateway",
+      actorName: gw.initiatedBy || actorRole,
+      actorRole,
+      customerReference: gw.requestTransactionId,
+      gatewayReference: gw.gatewayTransactionId
+        ? `TX-${gw.gatewayTransactionId.slice(-6)}`
+        : gw.referenceNo || "—",
+      fullGatewayReference: gw.gatewayTransactionId || gw.referenceNo || "—",
+      plan: gw.type,
+      description: gw.reason || gw.statusMessage || "Direct IntouchPay call",
+      amount: Number(gw.amount) || 0,
+      currency: gw.currency || "RWF",
+      paymentMethod: gw.telco ? `${gw.telco} MOMO` : "MOBILE_MONEY",
+      maskedPhone: maskPhone(gw.phone),
+      status: normalizeLedgerStatus(gw.status),
+      rawStatus: gw.responseCode ? `${gw.status} (${gw.responseCode})` : gw.status,
+      patientName: gw.initiatedBy || actorRole,
+      patientNumber: gw.source || "GATEWAY",
+      createdAt: gw.createdAt,
+      updatedAt: gw.updatedAt,
+    });
+  }
+
+  for (const cp of clinicPayments) {
+    const fullName = cp.patient ? `${cp.patient.firstName} ${cp.patient.lastName}` : "Patient";
+    const facilityName = cp.charge?.encounter?.facility?.name || "Clinic";
+    const serviceName = cp.charge?.service?.name || cp.charge?.description || "Clinical charge";
+    unified.push({
+      id: `clinic:${cp.id}`,
+      rawId: cp.id,
+      type: "CLINIC_PAYMENT",
+      typeLabel: getTypeLabel("CLINIC_PAYMENT"),
+      direction: "IN",
+      source: facilityName,
+      actorName: fullName,
+      actorRole: "Patient (Clinic)",
+      customerReference: cp.reference || `PAY-${cp.id.slice(0, 8)}`,
+      gatewayReference: facilityName,
+      fullGatewayReference: cp.reference || cp.id,
+      plan: "CLINIC",
+      description: `${serviceName} • ${facilityName}`,
+      amount: Number(cp.amount) || 0,
+      currency: cp.currency || "RWF",
+      paymentMethod: cp.method,
+      maskedPhone: maskPhone(cp.patient?.phone),
+      status: normalizeLedgerStatus(cp.status),
+      rawStatus: cp.status,
+      patientName: fullName,
+      patientNumber: cp.patient?.patientNumber || "—",
+      createdAt: cp.paidAt || cp.createdAt,
+      updatedAt: cp.updatedAt,
+    });
+  }
+
+  for (const wt of walletTxs) {
+    const patient = wt.wallet?.patient;
+    const fullName = patient ? `${patient.firstName} ${patient.lastName}` : "Patient";
+    const txType =
+      wt.type === "CREDIT"
+        ? "WALLET_CREDIT"
+        : wt.type === "REFUND"
+        ? "WALLET_REFUND"
+        : "WALLET_DEBIT";
+    unified.push({
+      id: `wallet:${wt.id}`,
+      rawId: wt.id,
+      type: txType,
+      typeLabel: getTypeLabel(txType),
+      direction: wt.type === "DEBIT" ? "OUT" : "IN",
+      source: "MedCard Wallet",
+      actorName: fullName,
+      actorRole: "Patient Wallet",
+      customerReference: wt.reference || `WLT-${wt.id.slice(0, 8)}`,
+      gatewayReference: "MEDCARD_WALLET",
+      fullGatewayReference: wt.reference || wt.id,
+      plan: "WALLET",
+      description: wt.description || `Wallet ${wt.type.toLowerCase()}`,
+      amount: Number(wt.amount) || 0,
+      currency: "RWF",
+      paymentMethod: "MEDCARD",
+      maskedPhone: maskPhone(patient?.phone),
+      status: "COMPLETED",
+      rawStatus: wt.type,
+      patientName: fullName,
+      patientNumber: patient?.patientNumber || "—",
+      createdAt: wt.createdAt,
+      updatedAt: wt.createdAt,
+    });
+  }
+
+  const filtered = unified.filter((item) => {
+    if (type && type !== "ALL") {
+      if (type === "GATEWAY") {
+        if (!["GATEWAY_COLLECTION", "GATEWAY_DISBURSEMENT"].includes(item.type)) return false;
+      } else if (type === "WALLET") {
+        if (!["WALLET_CREDIT", "WALLET_DEBIT", "WALLET_REFUND"].includes(item.type)) return false;
+      } else if (item.type !== type) {
+        return false;
+      }
+    }
+
+    if (status && status !== "ALL" && item.status !== status.toUpperCase()) {
+      return false;
+    }
+
+    if (plan && plan !== "ALL") {
+      if (!String(item.plan || "").toLowerCase().includes(plan.toLowerCase())) {
+        return false;
+      }
+    }
+
+    if (paymentMethod && paymentMethod !== "ALL") {
+      const m = String(item.paymentMethod || "").toUpperCase();
+      if (paymentMethod === "MOBILE_MONEY") {
+        if (!m.includes("MONEY") && !m.includes("MOMO")) return false;
+      } else if (m !== paymentMethod.toUpperCase()) {
+        return false;
+      }
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      const haystack = [
+        item.customerReference,
+        item.fullGatewayReference,
+        item.actorName,
+        item.actorRole,
+        item.source,
+        item.description,
+        item.patientNumber,
+        item.maskedPhone,
+        item.typeLabel,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+
+    return true;
+  });
+
+  filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const pageNum = Math.max(1, Number(page) || 1);
+  const limitNum = Math.max(1, Math.min(10000, Number(limit) || 25));
+  const total = filtered.length;
+  const startIndex = (pageNum - 1) * limitNum;
+  const paginated = filtered.slice(startIndex, startIndex + limitNum);
+
+  const summary = filtered.reduce(
+    (acc, item) => {
+      if (item.status === "COMPLETED") {
+        if (item.direction === "IN") acc.totalIn += item.amount;
+        else acc.totalOut += item.amount;
+      }
+      return acc;
+    },
+    { totalIn: 0, totalOut: 0 }
+  );
 
   return {
-    transactions: sanitized,
+    transactions: paginated,
+    summary,
     pagination: {
       total,
-      page: Number(page),
-      limit: Number(limit),
-      totalPages: Math.ceil(total / Number(limit)),
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.max(1, Math.ceil(total / limitNum)),
     },
   };
 }
 
 export async function getFinanceTransactionDetail(id) {
-  const payment = await prisma.patientVaultPayment.findUnique({
-    where: { id },
-    include: {
-      patient: {
-        select: {
-          id: true,
-          patientNumber: true,
-          firstName: true,
-          lastName: true,
+  const [prefix, rawId] = String(id || "").includes(":")
+    ? String(id).split(":", 2)
+    : ["vault", String(id)];
+
+  if (prefix === "vault") {
+    const payment = await prisma.patientVaultPayment.findUnique({
+      where: { id: rawId },
+      include: {
+        patient: {
+          select: {
+            id: true,
+            patientNumber: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+          },
         },
       },
-    },
-  });
+    });
 
-  if (!payment) {
-    throw new Error("Transaction not found");
+    if (payment) {
+      const gatewayLog = await prisma.gatewayTransactionLog
+        .findUnique({ where: { requestTransactionId: payment.customerReference } })
+        .catch(() => null);
+
+      return {
+        id: `vault:${payment.id}`,
+        type: "VAULT_PAYMENT",
+        typeLabel: getTypeLabel("VAULT_PAYMENT"),
+        direction: "IN",
+        source: "Patient Vault",
+        actorName: payment.patient ? `${payment.patient.firstName} ${payment.patient.lastName}` : "Patient",
+        actorRole: "Patient",
+        actorEmail: payment.patient?.email || null,
+        customerReference: payment.customerReference,
+        gatewayReference: payment.gatewayReference || "—",
+        referenceNo: gatewayLog?.referenceNo || null,
+        responseCode: gatewayLog?.responseCode || null,
+        statusMessage: gatewayLog?.statusMessage || null,
+        plan: payment.plan,
+        description: `${payment.plan} Vault subscription`,
+        amount: payment.amount,
+        currency: payment.currency,
+        paymentMethod: payment.paymentMethod,
+        maskedPhone: maskPhone(payment.phone),
+        status: normalizeLedgerStatus(payment.status),
+        rawStatus: payment.status,
+        patientName: payment.patient ? `${payment.patient.firstName} ${payment.patient.lastName}` : "—",
+        patientNumber: payment.patient ? payment.patient.patientNumber : "—",
+        createdAt: payment.createdAt,
+        updatedAt: payment.updatedAt,
+      };
+    }
   }
 
-  return {
-    id: payment.id,
-    customerReference: payment.customerReference,
-    gatewayReference: payment.gatewayReference || "—",
-    plan: payment.plan,
-    amount: payment.amount,
-    currency: payment.currency,
-    paymentMethod: payment.paymentMethod,
-    maskedPhone: maskPhone(payment.phone),
-    status: payment.status,
-    patientName: payment.patient ? `${payment.patient.firstName} ${payment.patient.lastName}` : "—",
-    patientNumber: payment.patient ? payment.patient.patientNumber : "—",
-    createdAt: payment.createdAt,
-    updatedAt: payment.updatedAt,
-  };
+  if (prefix === "withdrawal") {
+    const log = await prisma.securityAuditLog.findUnique({ where: { id: rawId } });
+    if (log) {
+      const meta = log.metadata && typeof log.metadata === "object" ? log.metadata : {};
+      const isFailed = log.action === "PLATFORM_WITHDRAWAL_FAILED";
+      return {
+        id: `withdrawal:${log.id}`,
+        type: "WITHDRAWAL",
+        typeLabel: getTypeLabel("WITHDRAWAL"),
+        direction: "OUT",
+        source: "Admin Payout",
+        actorName: log.email || "Platform Admin",
+        actorRole: "Platform Admin",
+        actorEmail: log.email,
+        ipAddress: log.ipAddress || null,
+        customerReference: meta.reference || log.id,
+        gatewayReference: meta.gatewayTransactionId || meta.referenceId || "—",
+        referenceNo: meta.referenceId || null,
+        responseCode: meta.responseCode || null,
+        statusMessage: meta.gatewayMessage || meta.error || meta.gatewayStatus || null,
+        plan: "PAYOUT",
+        description: meta.reason || "Platform withdrawal",
+        amount: Number(meta.amount) || 0,
+        currency: "RWF",
+        paymentMethod: meta.telco ? `${meta.telco} MOMO` : "MOBILE_MONEY",
+        maskedPhone: meta.phone || "—",
+        status: meta.status ? normalizeLedgerStatus(meta.status) : isFailed ? "FAILED" : "COMPLETED",
+        rawStatus: meta.gatewayStatus || log.action,
+        patientName: log.email || "Platform Admin",
+        patientNumber: "Admin Payout",
+        createdAt: log.createdAt,
+        updatedAt: log.createdAt,
+      };
+    }
+  }
+
+  if (prefix === "gateway") {
+    const gw = await prisma.gatewayTransactionLog.findUnique({ where: { id: rawId } });
+    if (gw) {
+      const txType = gw.type === "DISBURSEMENT" ? "GATEWAY_DISBURSEMENT" : "GATEWAY_COLLECTION";
+      return {
+        id: `gateway:${gw.id}`,
+        type: txType,
+        typeLabel: getTypeLabel(txType),
+        direction: gw.direction,
+        source: gw.source || "Direct Gateway",
+        actorName: gw.initiatedBy || "System",
+        actorRole: gw.source || "Gateway",
+        customerReference: gw.requestTransactionId,
+        gatewayReference: gw.gatewayTransactionId || "—",
+        referenceNo: gw.referenceNo || null,
+        responseCode: gw.responseCode || null,
+        statusMessage: gw.statusMessage || null,
+        plan: gw.type,
+        description: gw.reason || "Direct IntouchPay transaction",
+        amount: gw.amount,
+        currency: gw.currency,
+        paymentMethod: gw.telco ? `${gw.telco} MOMO` : "MOBILE_MONEY",
+        maskedPhone: maskPhone(gw.phone),
+        status: normalizeLedgerStatus(gw.status),
+        rawStatus: gw.status,
+        patientName: gw.initiatedBy || "System",
+        patientNumber: gw.source || "GATEWAY",
+        createdAt: gw.createdAt,
+        updatedAt: gw.updatedAt,
+      };
+    }
+  }
+
+  if (prefix === "clinic") {
+    const cp = await prisma.payment.findUnique({
+      where: { id: rawId },
+      include: {
+        patient: {
+          select: { patientNumber: true, firstName: true, lastName: true, phone: true },
+        },
+        charge: {
+          select: {
+            description: true,
+            service: { select: { name: true } },
+            encounter: { select: { facility: { select: { name: true } } } },
+          },
+        },
+      },
+    });
+    if (cp) {
+      const fullName = cp.patient ? `${cp.patient.firstName} ${cp.patient.lastName}` : "Patient";
+      const facilityName = cp.charge?.encounter?.facility?.name || "Clinic";
+      return {
+        id: `clinic:${cp.id}`,
+        type: "CLINIC_PAYMENT",
+        typeLabel: getTypeLabel("CLINIC_PAYMENT"),
+        direction: "IN",
+        source: facilityName,
+        actorName: fullName,
+        actorRole: "Patient (Clinic)",
+        customerReference: cp.reference || cp.id,
+        gatewayReference: facilityName,
+        plan: "CLINIC",
+        description: `${cp.charge?.service?.name || cp.charge?.description || "Clinic charge"} • ${facilityName}`,
+        amount: Number(cp.amount) || 0,
+        currency: cp.currency,
+        paymentMethod: cp.method,
+        maskedPhone: maskPhone(cp.patient?.phone),
+        status: normalizeLedgerStatus(cp.status),
+        rawStatus: cp.status,
+        patientName: fullName,
+        patientNumber: cp.patient?.patientNumber || "—",
+        createdAt: cp.paidAt || cp.createdAt,
+        updatedAt: cp.updatedAt,
+      };
+    }
+  }
+
+  if (prefix === "wallet") {
+    const wt = await prisma.walletTransaction.findUnique({
+      where: { id: rawId },
+      include: {
+        wallet: {
+          select: {
+            patient: {
+              select: { patientNumber: true, firstName: true, lastName: true, phone: true },
+            },
+          },
+        },
+      },
+    });
+    if (wt) {
+      const patient = wt.wallet?.patient;
+      const fullName = patient ? `${patient.firstName} ${patient.lastName}` : "Patient";
+      const txType =
+        wt.type === "CREDIT"
+          ? "WALLET_CREDIT"
+          : wt.type === "REFUND"
+          ? "WALLET_REFUND"
+          : "WALLET_DEBIT";
+      return {
+        id: `wallet:${wt.id}`,
+        type: txType,
+        typeLabel: getTypeLabel(txType),
+        direction: wt.type === "DEBIT" ? "OUT" : "IN",
+        source: "MedCard Wallet",
+        actorName: fullName,
+        actorRole: "Patient Wallet",
+        customerReference: wt.reference || wt.id,
+        gatewayReference: "MEDCARD_WALLET",
+        statusMessage: `Balance: ${wt.balanceBefore} -> ${wt.balanceAfter} RWF`,
+        plan: "WALLET",
+        description: wt.description || `Wallet ${wt.type.toLowerCase()}`,
+        amount: Number(wt.amount) || 0,
+        currency: "RWF",
+        paymentMethod: "MEDCARD",
+        maskedPhone: maskPhone(patient?.phone),
+        status: "COMPLETED",
+        rawStatus: wt.type,
+        patientName: fullName,
+        patientNumber: patient?.patientNumber || "—",
+        createdAt: wt.createdAt,
+        updatedAt: wt.createdAt,
+      };
+    }
+  }
+
+  throw new Error("Transaction not found");
 }
 
 export async function exportFinanceTransactions(query, adminUser, context = {}) {
@@ -758,11 +1256,14 @@ export async function exportFinanceTransactions(query, adminUser, context = {}) 
 
   const headers = [
     "Date",
+    "Type",
+    "Direction",
+    "Source",
+    "Initiated By",
+    "Actor Role",
     "Reference",
     "Gateway Ref",
-    "Patient Name",
-    "Patient Number",
-    "Plan",
+    "Description",
     "Amount",
     "Currency",
     "Method",
@@ -772,11 +1273,14 @@ export async function exportFinanceTransactions(query, adminUser, context = {}) 
 
   const rows = transactions.map((t) => [
     new Date(t.createdAt).toISOString(),
+    `"${t.typeLabel}"`,
+    `"${t.direction}"`,
+    `"${t.source}"`,
+    `"${t.actorName}"`,
+    `"${t.actorRole}"`,
     `"${t.customerReference}"`,
-    `"${t.gatewayReference}"`,
-    `"${t.patientName}"`,
-    `"${t.patientNumber}"`,
-    `"${t.plan}"`,
+    `"${t.fullGatewayReference || t.gatewayReference}"`,
+    `"${String(t.description || "").replace(/"/g, '""')}"`,
     t.amount,
     t.currency,
     `"${t.paymentMethod}"`,
@@ -808,6 +1312,11 @@ export async function withdrawPlatformFunds({ amount, telco, phone, reason }, ad
       reason: withdrawalReason,
       withdrawCharge: 1,
       sid: 1,
+      meta: {
+        initiatedBy: adminUser?.email || "admin",
+        actorId: adminUser?.id || null,
+        source: "ADMIN_WITHDRAWAL",
+      },
     });
   } catch (err) {
     await logAdminAction(

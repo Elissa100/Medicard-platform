@@ -41,6 +41,7 @@ interface RecentWithdrawal {
   phone: string;
   reason: string;
   status: string;
+  errorMessage?: string | null;
   initiatedBy: string;
   createdAt: string;
 }
@@ -70,20 +71,35 @@ interface FinanceOverview {
 
 interface TransactionItem {
   id: string;
+  rawId?: string;
+  type?: string;
+  typeLabel?: string;
+  direction?: "IN" | "OUT";
+  source?: string;
+  actorName?: string;
+  actorRole?: string;
   customerReference: string;
   gatewayReference: string;
+  fullGatewayReference?: string;
   plan: string;
+  description?: string;
   amount: number;
   currency: string;
   paymentMethod: string;
   maskedPhone: string;
   status: string;
+  rawStatus?: string;
   patientName: string;
   patientNumber: string;
   createdAt: string;
 }
 
 interface TransactionDetail extends TransactionItem {
+  actorEmail?: string | null;
+  ipAddress?: string | null;
+  referenceNo?: string | null;
+  responseCode?: string | null;
+  statusMessage?: string | null;
   updatedAt: string;
 }
 
@@ -94,11 +110,20 @@ export default function AdminFinancePage() {
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
+  // Filters & pagination
   const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [planFilter, setPlanFilter] = useState("ALL");
   const [methodFilter, setMethodFilter] = useState("ALL");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalRecords, setTotalRecords] = useState(0);
+  const [ledgerSummary, setLedgerSummary] = useState<{ totalIn: number; totalOut: number }>({
+    totalIn: 0,
+    totalOut: 0,
+  });
 
   // Modal
   const [selectedTx, setSelectedTx] = useState<TransactionDetail | null>(null);
@@ -141,7 +166,7 @@ export default function AdminFinancePage() {
     }
   };
 
-  const loadData = async () => {
+  const loadData = async (targetPage = page) => {
     setIsLoading(true);
     setError(null);
     try {
@@ -149,13 +174,20 @@ export default function AdminFinancePage() {
         fetchFinanceOverview(),
         fetchFinanceTransactions({
           search,
+          type: typeFilter,
           status: statusFilter,
-          plan: planFilter,
           paymentMethod: methodFilter,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          page: targetPage,
+          limit: 25,
         }),
       ]);
       setOverview(ovData);
-      setTransactions(txData.transactions);
+      setTransactions(txData.transactions || []);
+      setTotalPages(txData.pagination?.totalPages || 1);
+      setTotalRecords(txData.pagination?.total || 0);
+      setLedgerSummary(txData.summary || { totalIn: 0, totalOut: 0 });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load financial records");
     } finally {
@@ -164,12 +196,16 @@ export default function AdminFinancePage() {
   };
 
   useEffect(() => {
-    loadData();
-  }, [statusFilter, planFilter, methodFilter]);
+    loadData(page);
+  }, [typeFilter, statusFilter, methodFilter, startDate, endDate, page]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadData();
+    if (page !== 1) {
+      setPage(1);
+    } else {
+      loadData(1);
+    }
   };
 
   const handleExport = async () => {
@@ -177,9 +213,11 @@ export default function AdminFinancePage() {
     try {
       await downloadFinanceExport({
         search,
+        type: typeFilter,
         status: statusFilter,
-        plan: planFilter,
         paymentMethod: methodFilter,
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
       });
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to export transactions");
@@ -249,7 +287,7 @@ export default function AdminFinancePage() {
         {error && (
           <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 flex items-center justify-between">
             <span>{error}</span>
-            <button onClick={loadData} className="text-xs font-semibold underline">
+            <button onClick={() => loadData()} className="text-xs font-semibold underline">
               Try again
             </button>
           </div>
@@ -294,7 +332,7 @@ export default function AdminFinancePage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={loadData}
+              onClick={() => loadData()}
               disabled={isLoading}
               className="h-9 px-3 rounded-lg text-xs font-semibold border border-[#E4EBF0] text-[#475B6B] hover:bg-[#F6F8FA] inline-flex items-center gap-1.5 disabled:opacity-50"
             >
@@ -449,59 +487,116 @@ export default function AdminFinancePage() {
           </div>
         </div>
 
-        {/* Transactions Table & Filters */}
+        {/* Unified Platform Transactions Tracker */}
         <div className="bg-white border border-[#E4EBF0] rounded-xl p-5 space-y-4">
-          <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
-            <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-sm flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7A8D9B]" />
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2 border-b border-[#E4EBF0]">
+            <div>
+              <h3 className="text-sm font-semibold text-[#0B1F3A]">All Platform Transactions Ledger</h3>
+              <p className="text-xs text-[#7A8D9B]">
+                Tracks every Vault signup, Admin withdrawal, Direct IntouchPay call/webhook, Clinic payment, and Wallet activity
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold">
+                In: +{formatRwf(ledgerSummary.totalIn)}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">
+                Out: -{formatRwf(ledgerSummary.totalOut)}
+              </span>
+              <span className="text-[#7A8D9B]">
+                {totalRecords} total
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+              <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-md flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7A8D9B]" />
+                  <input
+                    type="text"
+                    placeholder="Search actor, email, reference, TX ID, phone..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="w-full h-9 pl-9 pr-3 bg-white border border-[#E4EBF0] rounded-lg text-sm text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#00A3B8] placeholder:text-[#7A8D9B]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="h-9 px-3 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white hover:bg-[#0B1F3A]/90 transition-colors"
+                >
+                  Search
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={typeFilter}
+                  onChange={(e) => {
+                    setPage(1);
+                    setTypeFilter(e.target.value);
+                  }}
+                  className="h-9 px-3 rounded-lg text-xs font-medium border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
+                >
+                  <option value="ALL">All types</option>
+                  <option value="VAULT_PAYMENT">Vault Subscriptions</option>
+                  <option value="WITHDRAWAL">Admin Withdrawals</option>
+                  <option value="GATEWAY">Direct Gateway / CLI</option>
+                  <option value="CLINIC_PAYMENT">Clinic Payments</option>
+                  <option value="WALLET">Wallet Activity</option>
+                </select>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setPage(1);
+                    setStatusFilter(e.target.value);
+                  }}
+                  className="h-9 px-3 rounded-lg text-xs font-medium border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
+                >
+                  <option value="ALL">All statuses</option>
+                  <option value="COMPLETED">Completed</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="FAILED">Failed</option>
+                </select>
+
+                <select
+                  value={methodFilter}
+                  onChange={(e) => {
+                    setPage(1);
+                    setMethodFilter(e.target.value);
+                  }}
+                  className="h-9 px-3 rounded-lg text-xs font-medium border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
+                >
+                  <option value="ALL">All methods</option>
+                  <option value="MOBILE_MONEY">Mobile Money</option>
+                  <option value="MEDCARD">MedCard Wallet</option>
+                  <option value="CASH">Cash</option>
+                  <option value="CARD">Card</option>
+                </select>
+
                 <input
-                  type="text"
-                  placeholder="Search reference or patient..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full h-9 pl-9 pr-3 bg-white border border-[#E4EBF0] rounded-lg text-sm text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#00A3B8] placeholder:text-[#7A8D9B]"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setPage(1);
+                    setStartDate(e.target.value);
+                  }}
+                  title="From date"
+                  className="h-9 px-2.5 rounded-lg text-xs border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
+                />
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setPage(1);
+                    setEndDate(e.target.value);
+                  }}
+                  title="To date"
+                  className="h-9 px-2.5 rounded-lg text-xs border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
                 />
               </div>
-              <button
-                type="submit"
-                className="h-9 px-3 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white hover:bg-[#0B1F3A]/90 transition-colors"
-              >
-                Filter
-              </button>
-            </form>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-9 px-3 rounded-lg text-xs font-medium border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
-              >
-                <option value="ALL">All statuses</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="PENDING">Pending</option>
-                <option value="FAILED">Failed</option>
-              </select>
-
-              <select
-                value={planFilter}
-                onChange={(e) => setPlanFilter(e.target.value)}
-                className="h-9 px-3 rounded-lg text-xs font-medium border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
-              >
-                <option value="ALL">All plans</option>
-                <option value="Basic">Basic</option>
-                <option value="Premium">Premium</option>
-              </select>
-
-              <select
-                value={methodFilter}
-                onChange={(e) => setMethodFilter(e.target.value)}
-                className="h-9 px-3 rounded-lg text-xs font-medium border border-[#E4EBF0] bg-white text-[#475B6B] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
-              >
-                <option value="ALL">All payment methods</option>
-                <option value="MOBILE_MONEY">Mobile Money</option>
-                <option value="CARD">Credit/Debit Card</option>
-              </select>
             </div>
           </div>
 
@@ -511,9 +606,10 @@ export default function AdminFinancePage() {
                 <thead className="bg-[#F6F8FA] border-b border-[#E4EBF0] text-xs font-semibold text-[#7A8D9B]">
                   <tr>
                     <th className="py-3 px-4">Date & Time</th>
-                    <th className="py-3 px-4">Reference</th>
-                    <th className="py-3 px-4">Patient (Masked)</th>
-                    <th className="py-3 px-4">Plan tier</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Initiated By</th>
+                    <th className="py-3 px-4">Reference / TX</th>
+                    <th className="py-3 px-4">Details</th>
                     <th className="py-3 px-4">Amount</th>
                     <th className="py-3 px-4">Method</th>
                     <th className="py-3 px-4">Status</th>
@@ -523,65 +619,118 @@ export default function AdminFinancePage() {
                 <tbody className="divide-y divide-[#E4EBF0]">
                   {isLoading ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-xs text-[#7A8D9B]">
+                      <td colSpan={9} className="py-12 text-center text-xs text-[#7A8D9B]">
                         <LoaderCircle size={20} className="animate-spin mx-auto mb-2 text-[#00A3B8]" />
                         Loading transaction ledger...
                       </td>
                     </tr>
                   ) : transactions.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-xs text-[#7A8D9B]">
+                      <td colSpan={9} className="py-12 text-center text-xs text-[#7A8D9B]">
                         No transactions recorded for the selected criteria.
                       </td>
                     </tr>
                   ) : (
-                    transactions.map((tx) => (
-                      <tr key={tx.id} className="hover:bg-[#F6F8FA]/60 transition-colors">
-                        <td className="py-3 px-4 text-xs text-[#7A8D9B]">
-                          {new Date(tx.createdAt).toLocaleString()}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="font-mono text-xs font-semibold text-[#0B1F3A] block">
-                            {tx.customerReference}
-                          </span>
-                          <span className="text-[11px] text-[#7A8D9B] font-mono">
-                            {tx.gatewayReference}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="font-semibold text-[#0B1F3A] block text-xs">
-                            {tx.patientName}
-                          </span>
-                          <span className="text-[11px] text-[#7A8D9B]">
-                            {tx.maskedPhone}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs font-medium text-[#0B1F3A]">
-                          {tx.plan}
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-xs text-[#0B1F3A]">
-                          {formatRwf(tx.amount)}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#475B6B]">
-                          {tx.paymentMethod}
-                        </td>
-                        <td className="py-3 px-4">{renderStatusBadge(tx.status)}</td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => handleViewDetail(tx.id)}
-                            className="p-1.5 rounded-lg border border-[#E4EBF0] hover:bg-[#F6F8FA] text-[#475B6B] hover:text-[#0B1F3A] transition-colors"
-                            title="View transaction details"
+                    transactions.map((tx) => {
+                      const isOut = tx.direction === "OUT";
+                      return (
+                        <tr key={tx.id} className="hover:bg-[#F6F8FA]/60 transition-colors">
+                          <td className="py-3 px-4 text-xs text-[#7A8D9B] whitespace-nowrap">
+                            {new Date(tx.createdAt).toLocaleString()}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                isOut
+                                  ? "bg-amber-50 text-amber-800 border border-amber-200/70"
+                                  : "bg-sky-50 text-sky-800 border border-sky-200/70"
+                              }`}
+                            >
+                              {isOut ? "OUT" : "IN"} · {tx.typeLabel || tx.type || "Payment"}
+                            </span>
+                            <span className="block text-[11px] text-[#7A8D9B] mt-0.5">
+                              {tx.source || "Platform"}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-semibold text-[#0B1F3A] block text-xs">
+                              {tx.actorName || tx.patientName}
+                            </span>
+                            <span className="text-[11px] text-[#7A8D9B]">
+                              {tx.actorRole || tx.patientNumber}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-mono text-xs font-semibold text-[#0B1F3A] block">
+                              {tx.customerReference}
+                            </span>
+                            <span className="text-[11px] text-[#7A8D9B] font-mono">
+                              {tx.gatewayReference}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 max-w-[220px]">
+                            <span className="text-xs font-medium text-[#0B1F3A] block truncate">
+                              {tx.description || tx.plan}
+                            </span>
+                            <span className="text-[11px] text-[#7A8D9B] font-mono">
+                              {tx.maskedPhone}
+                            </span>
+                          </td>
+                          <td
+                            className={`py-3 px-4 font-semibold text-xs whitespace-nowrap ${
+                              isOut ? "text-rose-700" : "text-emerald-700"
+                            }`}
                           >
-                            <Eye size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                            {isOut ? "-" : "+"}
+                            {formatRwf(tx.amount)}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#475B6B] whitespace-nowrap">
+                            {tx.paymentMethod}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">{renderStatusBadge(tx.status)}</td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              onClick={() => handleViewDetail(tx.id)}
+                              className="p-1.5 rounded-lg border border-[#E4EBF0] hover:bg-[#F6F8FA] text-[#475B6B] hover:text-[#0B1F3A] transition-colors"
+                              title="View transaction details"
+                            >
+                              <Eye size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
           </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs text-[#7A8D9B]">
+              <span>
+                Page {page} of {totalPages}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="h-8 px-3 rounded-lg border border-[#E4EBF0] text-[#475B6B] hover:bg-[#F6F8FA] disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="h-8 px-3 rounded-lg border border-[#E4EBF0] text-[#475B6B] hover:bg-[#F6F8FA] disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Recent IntouchPay Withdrawals */}
@@ -654,26 +803,58 @@ export default function AdminFinancePage() {
                 </button>
               </div>
 
-              <div className="space-y-3 text-xs">
+              <div className="space-y-2.5 text-xs">
+                <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
+                  <span className="text-[#7A8D9B]">Type / Direction</span>
+                  <span className="font-semibold text-[#0B1F3A]">
+                    {selectedTx.typeLabel || selectedTx.type || "Transaction"} ({selectedTx.direction || "IN"})
+                  </span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
+                  <span className="text-[#7A8D9B]">Source</span>
+                  <span className="text-[#0B1F3A] font-medium">{selectedTx.source || "Platform"}</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
+                  <span className="text-[#7A8D9B]">Initiated By</span>
+                  <span className="font-semibold text-[#0B1F3A]">
+                    {selectedTx.actorName || selectedTx.patientName} ({selectedTx.actorRole || "User"})
+                  </span>
+                </div>
+                {selectedTx.actorEmail && (
+                  <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
+                    <span className="text-[#7A8D9B]">Actor Email</span>
+                    <span className="text-[#475B6B]">{selectedTx.actorEmail}</span>
+                  </div>
+                )}
+                {selectedTx.ipAddress && (
+                  <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
+                    <span className="text-[#7A8D9B]">IP Address</span>
+                    <span className="font-mono text-[#475B6B]">{selectedTx.ipAddress}</span>
+                  </div>
+                )}
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
                   <span className="text-[#7A8D9B]">Reference</span>
                   <span className="font-mono font-semibold text-[#0B1F3A]">{selectedTx.customerReference}</span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
-                  <span className="text-[#7A8D9B]">Gateway Reference</span>
+                  <span className="text-[#7A8D9B]">Gateway TX ID</span>
                   <span className="font-mono text-[#475B6B]">{selectedTx.gatewayReference}</span>
                 </div>
-                <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
-                  <span className="text-[#7A8D9B]">Patient</span>
-                  <span className="font-semibold text-[#0B1F3A]">{selectedTx.patientName}</span>
-                </div>
+                {selectedTx.referenceNo && (
+                  <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
+                    <span className="text-[#7A8D9B]">Network Ref No</span>
+                    <span className="font-mono text-[#475B6B]">{selectedTx.referenceNo}</span>
+                  </div>
+                )}
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
                   <span className="text-[#7A8D9B]">Phone (Masked)</span>
                   <span className="font-mono text-[#475B6B]">{selectedTx.maskedPhone}</span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
-                  <span className="text-[#7A8D9B]">Plan Tier</span>
-                  <span className="font-semibold text-[#0B1F3A]">{selectedTx.plan}</span>
+                  <span className="text-[#7A8D9B]">Description / Plan</span>
+                  <span className="font-semibold text-[#0B1F3A] text-right max-w-[260px]">
+                    {selectedTx.description || selectedTx.plan}
+                  </span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
                   <span className="text-[#7A8D9B]">Amount</span>
@@ -685,8 +866,21 @@ export default function AdminFinancePage() {
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
                   <span className="text-[#7A8D9B]">Status</span>
-                  <span>{renderStatusBadge(selectedTx.status)}</span>
+                  <div className="flex items-center gap-2">
+                    {renderStatusBadge(selectedTx.status)}
+                    {selectedTx.responseCode && (
+                      <span className="font-mono text-[11px] text-[#7A8D9B]">
+                        (code {selectedTx.responseCode})
+                      </span>
+                    )}
+                  </div>
                 </div>
+                {selectedTx.statusMessage && (
+                  <div className="flex justify-between py-1.5 border-b border-[#E4EBF0] gap-4">
+                    <span className="text-[#7A8D9B] shrink-0">Gateway / Note</span>
+                    <span className="text-[#475B6B] text-right">{selectedTx.statusMessage}</span>
+                  </div>
+                )}
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
                   <span className="text-[#7A8D9B]">Created At</span>
                   <span className="text-[#7A8D9B]">{new Date(selectedTx.createdAt).toLocaleString()}</span>

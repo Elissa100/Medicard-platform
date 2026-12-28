@@ -1,9 +1,69 @@
 import crypto from "node:crypto";
+import prisma from "../config/database.js";
 
 const SANDBOX_BASE_URL =
   "https://developer.intouchpay.co.rw/api/v1/sandbox";
 const PRODUCTION_BASE_URL =
   "https://www.intouchpay.co.rw/api";
+
+const mapGatewayStatus = (data, defaultStatus = "PENDING") => {
+  const code = data?.responsecode !== undefined ? String(data.responsecode) : "";
+  const statusText = String(data?.status || "").trim().toLowerCase();
+  if (code === "01" || code === "2001") return "COMPLETED";
+  if (code === "1000" || statusText === "pending") return "PENDING";
+  if (
+    data?.success === false ||
+    ["failed", "cancelled", "expired"].includes(statusText) ||
+    (code && code !== "1000")
+  ) {
+    return "FAILED";
+  }
+  return defaultStatus;
+};
+
+const safeRecordGatewayTx = async (data) => {
+  if (!process.env.DATABASE_URL || !data?.requestTransactionId) return;
+  try {
+    await prisma.gatewayTransactionLog.upsert({
+      where: { requestTransactionId: String(data.requestTransactionId) },
+      update: {
+        ...(data.gatewayTransactionId ? { gatewayTransactionId: String(data.gatewayTransactionId) } : {}),
+        ...(data.referenceNo ? { referenceNo: String(data.referenceNo) } : {}),
+        ...(data.telco ? { telco: String(data.telco) } : {}),
+        ...(data.status ? { status: data.status } : {}),
+        ...(data.responseCode !== undefined && data.responseCode !== null
+          ? { responseCode: String(data.responseCode) }
+          : {}),
+        ...(data.statusMessage ? { statusMessage: String(data.statusMessage) } : {}),
+        ...(data.rawResponse ? { rawResponse: data.rawResponse } : {}),
+      },
+      create: {
+        provider: "INTOUCHPAY",
+        type: data.type || "COLLECTION",
+        direction: data.direction || "IN",
+        requestTransactionId: String(data.requestTransactionId),
+        gatewayTransactionId: data.gatewayTransactionId ? String(data.gatewayTransactionId) : null,
+        referenceNo: data.referenceNo ? String(data.referenceNo) : null,
+        amount: Number(data.amount) || 0,
+        currency: "RWF",
+        phone: data.phone ? String(data.phone) : null,
+        telco: data.telco ? String(data.telco) : null,
+        status: data.status || "PENDING",
+        responseCode: data.responseCode !== undefined && data.responseCode !== null
+          ? String(data.responseCode)
+          : null,
+        statusMessage: data.statusMessage ? String(data.statusMessage) : null,
+        initiatedBy: data.initiatedBy || "system",
+        actorId: data.actorId || null,
+        source: data.source || "GATEWAY_API",
+        reason: data.reason || null,
+        rawResponse: data.rawResponse || null,
+      },
+    });
+  } catch (err) {
+    console.warn("[IntouchPay] Failed to record GatewayTransactionLog:", err.message);
+  }
+};
 
 const getIntouchConfig = () => {
   const environment =
@@ -159,6 +219,7 @@ export const requestPayment = async ({
   mobilePhone,
   requestTransactionId,
   callbackUrl,
+  meta = {},
 }) => {
   const numericAmount = Number(amount);
 
@@ -191,12 +252,50 @@ export const requestPayment = async ({
     requestTransactionId ||
     `MC-PAY-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
-  return postIntouch("/requestpayment/", {
-    amount: numericAmount,
-    mobilephone: String(mobilePhone).trim(),
-    requesttransactionid: txRef,
-    callbackurl: resolvedCallbackUrl,
-  });
+  try {
+    const data = await postIntouch("/requestpayment/", {
+      amount: numericAmount,
+      mobilephone: String(mobilePhone).trim(),
+      requesttransactionid: txRef,
+      callbackurl: resolvedCallbackUrl,
+    });
+
+    await safeRecordGatewayTx({
+      type: "COLLECTION",
+      direction: "IN",
+      requestTransactionId: txRef,
+      gatewayTransactionId: data?.transactionid,
+      amount: numericAmount,
+      phone: String(mobilePhone).trim(),
+      telco: data?.provider?.code || data?.provider?.name || null,
+      status: mapGatewayStatus(data, "PENDING"),
+      responseCode: data?.responsecode,
+      statusMessage: typeof data?.message === "string" ? data.message : data?.status,
+      initiatedBy: meta.initiatedBy || "system",
+      actorId: meta.actorId || null,
+      source: meta.source || "GATEWAY_API",
+      reason: meta.reason || "Mobile Money collection",
+      rawResponse: data,
+    });
+
+    return data;
+  } catch (err) {
+    await safeRecordGatewayTx({
+      type: "COLLECTION",
+      direction: "IN",
+      requestTransactionId: txRef,
+      amount: numericAmount,
+      phone: String(mobilePhone).trim(),
+      status: "FAILED",
+      statusMessage: err.message,
+      initiatedBy: meta.initiatedBy || "system",
+      actorId: meta.actorId || null,
+      source: meta.source || "GATEWAY_API",
+      reason: meta.reason || "Mobile Money collection",
+      rawResponse: err.details || { error: err.message },
+    });
+    throw err;
+  }
 };
 
 /*
@@ -217,10 +316,28 @@ export const getTransactionStatus = async ({
     throw error;
   }
 
-  return postIntouch("/gettransactionstatus/", {
+  const data = await postIntouch("/gettransactionstatus/", {
     requesttransactionid: String(requestTransactionId),
     transactionid: String(transactionId),
   });
+
+  const mappedStatus = mapGatewayStatus(data, null);
+  if (mappedStatus && process.env.DATABASE_URL) {
+    try {
+      await prisma.gatewayTransactionLog.updateMany({
+        where: { requestTransactionId: String(requestTransactionId) },
+        data: {
+          status: mappedStatus,
+          responseCode: data?.responsecode !== undefined ? String(data.responsecode) : undefined,
+          statusMessage: typeof data?.message === "string" ? data.message : data?.status,
+        },
+      });
+    } catch {
+      // Ignore if log row doesn't exist
+    }
+  }
+
+  return data;
 };
 
 /*
@@ -237,6 +354,7 @@ export const requestDeposit = async ({
   reason = "MedCard disbursement",
   withdrawCharge = 1,
   sid = 1,
+  meta = {},
 }) => {
   const numericAmount = Number(amount);
 
@@ -260,14 +378,78 @@ export const requestDeposit = async ({
     requestTransactionId ||
     `MC-DEP-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
-  return postIntouch("/requestdeposit/", {
-    amount: numericAmount,
-    mobilephone: String(mobilePhone).trim(),
-    requesttransactionid: txRef,
-    ...(resolvedCallbackUrl ? { callbackurl: resolvedCallbackUrl } : {}),
-    reason,
-    withdrawcharge: withdrawCharge,
-    sid,
+  try {
+    const data = await postIntouch("/requestdeposit/", {
+      amount: numericAmount,
+      mobilephone: String(mobilePhone).trim(),
+      requesttransactionid: txRef,
+      ...(resolvedCallbackUrl ? { callbackurl: resolvedCallbackUrl } : {}),
+      reason,
+      withdrawcharge: withdrawCharge,
+      sid,
+    });
+
+    await safeRecordGatewayTx({
+      type: "DISBURSEMENT",
+      direction: "OUT",
+      requestTransactionId: txRef,
+      gatewayTransactionId: data?.transactionid,
+      referenceNo: data?.referenceid || data?.referenceno,
+      amount: numericAmount,
+      phone: String(mobilePhone).trim(),
+      telco: data?.provider?.code || data?.provider?.name || null,
+      status: mapGatewayStatus(data, "PENDING"),
+      responseCode: data?.responsecode,
+      statusMessage: data?.statusdesc || data?.status || (typeof data?.message === "string" ? data.message : null),
+      initiatedBy: meta.initiatedBy || "system",
+      actorId: meta.actorId || null,
+      source: meta.source || "GATEWAY_API",
+      reason,
+      rawResponse: data,
+    });
+
+    return data;
+  } catch (err) {
+    await safeRecordGatewayTx({
+      type: "DISBURSEMENT",
+      direction: "OUT",
+      requestTransactionId: txRef,
+      amount: numericAmount,
+      phone: String(mobilePhone).trim(),
+      status: "FAILED",
+      statusMessage: err.message,
+      initiatedBy: meta.initiatedBy || "system",
+      actorId: meta.actorId || null,
+      source: meta.source || "GATEWAY_API",
+      reason,
+      rawResponse: err.details || { error: err.message },
+    });
+    throw err;
+  }
+};
+
+export const recordWebhookTransaction = async (parsed) => {
+  if (!parsed?.requestTransactionId) return;
+  const code = parsed.responseCode ? String(parsed.responseCode) : "";
+  const isDisbursement = code === "2001" || String(parsed.requestTransactionId).startsWith("WD-") || String(parsed.requestTransactionId).startsWith("MC-DEP-");
+  const status = parsed.isSuccess
+    ? "COMPLETED"
+    : code === "1000"
+    ? "PENDING"
+    : "FAILED";
+
+  await safeRecordGatewayTx({
+    type: isDisbursement ? "DISBURSEMENT" : "COLLECTION",
+    direction: isDisbursement ? "OUT" : "IN",
+    requestTransactionId: parsed.requestTransactionId,
+    gatewayTransactionId: parsed.transactionId,
+    referenceNo: parsed.referenceNo,
+    status,
+    responseCode: parsed.responseCode,
+    statusMessage: parsed.statusDesc || parsed.status,
+    initiatedBy: "intouchpay-webhook",
+    source: "WEBHOOK",
+    rawResponse: parsed.raw,
   });
 };
 

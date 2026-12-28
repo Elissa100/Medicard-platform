@@ -1530,6 +1530,35 @@ model VaultPlanConfig {
   updatedAt    DateTime @updatedAt
 }
 
+model GatewayTransactionLog {
+  id                   String   @id @default(uuid())
+  provider             String   @default("INTOUCHPAY")
+  type                 String   // "COLLECTION" | "DISBURSEMENT"
+  direction            String   // "IN" | "OUT"
+  requestTransactionId String   @unique
+  gatewayTransactionId String?
+  referenceNo          String?
+  amount               Int      @default(0)
+  currency             String   @default("RWF")
+  phone                String?
+  telco                String?
+  status               String   @default("PENDING") // "PENDING" | "COMPLETED" | "FAILED"
+  responseCode         String?
+  statusMessage        String?
+  initiatedBy          String?
+  actorId              String?
+  source               String?  // "VAULT_CHECKOUT" | "ADMIN_WITHDRAWAL" | "ADMIN_API" | "CLI" | "WEBHOOK"
+  reason               String?
+  rawResponse          Json?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([type])
+  @@index([status])
+  @@index([source])
+  @@index([createdAt])
+}
+
 /**
  * |--------------------------------------------------------------------------
  * | SYSTEM 2: PATIENT VAULT CLINIC MODELS
