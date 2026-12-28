@@ -791,9 +791,9 @@ export default function AdminFinancePage() {
 
         {/* Transaction Detail Modal */}
         {selectedTx && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1F3A]/40 backdrop-blur-xs">
-            <div className="bg-white border border-[#E4EBF0] rounded-xl w-full max-w-lg p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#E4EBF0] pb-3">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#0B1F3A]/40 backdrop-blur-xs">
+            <div className="bg-white border border-[#E4EBF0] rounded-xl w-full max-w-lg max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#E4EBF0] px-6 py-4 shrink-0">
                 <h3 className="text-base font-semibold text-[#0B1F3A]">Transaction audit detail</h3>
                 <button
                   onClick={() => setSelectedTx(null)}
@@ -803,7 +803,7 @@ export default function AdminFinancePage() {
                 </button>
               </div>
 
-              <div className="space-y-2.5 text-xs">
+              <div className="px-6 py-4 space-y-2.5 text-xs overflow-y-auto flex-1">
                 <div className="flex justify-between py-1.5 border-b border-[#E4EBF0]">
                   <span className="text-[#7A8D9B]">Type / Direction</span>
                   <span className="font-semibold text-[#0B1F3A]">
@@ -891,7 +891,7 @@ export default function AdminFinancePage() {
                 </div>
               </div>
 
-              <div className="flex justify-end pt-3 border-t border-[#E4EBF0]">
+              <div className="flex justify-end px-6 py-3 border-t border-[#E4EBF0] shrink-0 bg-white">
                 <button
                   onClick={() => setSelectedTx(null)}
                   className="h-9 px-4 rounded-lg text-xs font-semibold text-[#475B6B] border border-[#E4EBF0] hover:bg-[#F6F8FA]"
@@ -905,8 +905,8 @@ export default function AdminFinancePage() {
 
         {/* Withdrawal Modal */}
         {withdrawModalOpen && (
-          <div className="fixed inset-0 z-50 bg-[#0B1F3A]/40 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-5 border border-[#E4EBF0] shadow-xl">
+          <div className="fixed inset-0 z-50 bg-[#0B1F3A]/40 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white rounded-2xl max-w-md w-full max-h-[85vh] overflow-y-auto p-6 space-y-5 border border-[#E4EBF0] shadow-xl">
               <div className="flex items-center justify-between pb-3 border-b border-[#E4EBF0]">
                 <div>
                   <h3 className="font-semibold text-[#0B1F3A] text-base">Withdraw funds</h3>
