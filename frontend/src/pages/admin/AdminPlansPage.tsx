@@ -198,10 +198,10 @@ export default function AdminPlansPage() {
                       <button
                         type="button"
                         onClick={() => openEditModal(plan)}
-                        className="h-8 px-3 rounded-lg text-xs font-semibold border border-[#E4EBF0] text-[#0B1F3A] hover:bg-[#F6F8FA] inline-flex items-center gap-1.5"
+                        className="h-8 px-3 rounded-lg text-xs font-semibold bg-teal text-white hover:bg-teal-hover transition-colors shadow-sm inline-flex items-center gap-1.5"
                       >
                         <Pencil size={12} />
-                        Edit
+                        Adjust plan
                       </button>
                     </div>
                   </div>
