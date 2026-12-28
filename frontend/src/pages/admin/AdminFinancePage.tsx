@@ -18,7 +18,32 @@ import {
   Smartphone,
   ArrowUpRight,
   CheckCircle2,
+  RefreshCw,
+  Wallet,
+  AlertCircle,
 } from "lucide-react";
+
+interface GatewayBalance {
+  available: number | null;
+  currency: string;
+  provider: string;
+  fetchedAt: string;
+  error: string | null;
+}
+
+interface RecentWithdrawal {
+  id: string;
+  reference: string;
+  gatewayTransactionId: string;
+  amount: number;
+  currency: string;
+  telco: string;
+  phone: string;
+  reason: string;
+  status: string;
+  initiatedBy: string;
+  createdAt: string;
+}
 
 interface FinanceOverview {
   totals: {
@@ -28,6 +53,8 @@ interface FinanceOverview {
     today: number;
     currency: string;
   };
+  gatewayBalance?: GatewayBalance;
+  recentWithdrawals?: RecentWithdrawal[];
   byPlan: {
     Basic: number;
     Premium: number;
@@ -84,6 +111,7 @@ export default function AdminFinancePage() {
   const [withdrawReason, setWithdrawReason] = useState("");
   const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [withdrawSuccess, setWithdrawSuccess] = useState<string | null>(null);
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
 
   const admin = getAdminData();
 
@@ -91,20 +119,23 @@ export default function AdminFinancePage() {
     e.preventDefault();
     setIsWithdrawing(true);
     setWithdrawSuccess(null);
+    setWithdrawError(null);
     try {
       const res = await withdrawPlatformFunds({
         amount: Number(withdrawAmount),
         telco: withdrawTelco,
         phone: withdrawPhone,
-        reason: withdrawReason || "Platform revenue withdrawal",
+        reason: withdrawReason || "MedCard platform withdrawal",
       });
-      setWithdrawSuccess(`Payout initiated successfully! Ref: ${res.reference}. Funds arriving to ${res.phone} (${res.telco}) shortly.`);
+      setWithdrawSuccess(
+        `Payout completed via IntouchPay! Ref: ${res.reference}${res.gatewayTransactionId ? ` (TX: ${res.gatewayTransactionId})` : ""}. Sent ${formatRwf(res.amount)} to ${res.phone} (${res.telco}).`
+      );
       setWithdrawAmount("");
       setWithdrawPhone("");
       setWithdrawReason("");
       loadData();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Withdrawal failed");
+      setWithdrawError(err instanceof Error ? err.message : "Withdrawal failed");
     } finally {
       setIsWithdrawing(false);
     }
@@ -224,6 +255,67 @@ export default function AdminFinancePage() {
           </div>
         )}
 
+        {/* Live IntouchPay Merchant Balance Banner */}
+        <div className="bg-white border border-[#E4EBF0] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal/10 text-teal flex items-center justify-center shrink-0">
+              <Wallet size={20} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#7A8D9B]">
+                  Live IntouchPay Merchant Balance
+                </span>
+                {overview?.gatewayBalance && !overview.gatewayBalance.error && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    Connected
+                  </span>
+                )}
+              </div>
+              <div className="text-2xl font-bold text-[#0B1F3A] mt-0.5">
+                {isLoading
+                  ? "—"
+                  : overview?.gatewayBalance?.available !== null &&
+                    overview?.gatewayBalance?.available !== undefined
+                  ? formatRwf(overview.gatewayBalance.available)
+                  : "Unavailable"}
+              </div>
+              <span className="text-xs text-[#7A8D9B] block mt-0.5">
+                {overview?.gatewayBalance?.error
+                  ? overview.gatewayBalance.error
+                  : overview?.gatewayBalance?.fetchedAt
+                  ? `Synced ${new Date(overview.gatewayBalance.fetchedAt).toLocaleTimeString()} • Available for Mobile Money withdrawal`
+                  : "Real-time IntouchPay account balance"}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadData}
+              disabled={isLoading}
+              className="h-9 px-3 rounded-lg text-xs font-semibold border border-[#E4EBF0] text-[#475B6B] hover:bg-[#F6F8FA] inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
+              Refresh balance
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWithdrawSuccess(null);
+                setWithdrawError(null);
+                setWithdrawModalOpen(true);
+              }}
+              className="h-9 px-4 rounded-lg text-xs font-semibold bg-teal text-white hover:bg-teal-hover transition-colors shadow-sm inline-flex items-center gap-1.5"
+            >
+              <ArrowUpRight size={14} />
+              Withdraw to phone
+            </button>
+          </div>
+        </div>
+
         {/* Period Revenue Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-[#E4EBF0] rounded-xl p-4">
@@ -262,6 +354,7 @@ export default function AdminFinancePage() {
               type="button"
               onClick={() => {
                 setWithdrawSuccess(null);
+                setWithdrawError(null);
                 setWithdrawModalOpen(true);
               }}
               className="mt-3 w-full h-8 px-3 rounded-lg text-xs font-semibold bg-teal text-white hover:bg-teal-hover transition-colors shadow-sm inline-flex items-center justify-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-teal"
@@ -491,6 +584,62 @@ export default function AdminFinancePage() {
           </div>
         </div>
 
+        {/* Recent IntouchPay Withdrawals */}
+        <div className="bg-white border border-[#E4EBF0] rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-[#0B1F3A]">Recent withdrawals (IntouchPay payouts)</h3>
+              <p className="text-xs text-[#7A8D9B]">Disbursements sent from your IntouchPay merchant balance</p>
+            </div>
+          </div>
+          <div className="border border-[#E4EBF0] rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-[#F6F8FA] border-b border-[#E4EBF0] text-xs font-semibold text-[#7A8D9B]">
+                  <tr>
+                    <th className="py-2.5 px-4">Date & Time</th>
+                    <th className="py-2.5 px-4">Reference / TX ID</th>
+                    <th className="py-2.5 px-4">Recipient</th>
+                    <th className="py-2.5 px-4">Reason</th>
+                    <th className="py-2.5 px-4">Amount</th>
+                    <th className="py-2.5 px-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E4EBF0]">
+                  {!overview?.recentWithdrawals?.length ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs text-[#7A8D9B]">
+                        No withdrawals initiated yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    overview.recentWithdrawals.map((wd) => (
+                      <tr key={wd.id} className="hover:bg-[#F6F8FA]/60 transition-colors">
+                        <td className="py-2.5 px-4 text-xs text-[#7A8D9B]">
+                          {new Date(wd.createdAt).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span className="font-mono text-xs font-semibold text-[#0B1F3A] block">{wd.reference}</span>
+                          <span className="font-mono text-[11px] text-[#7A8D9B]">{wd.gatewayTransactionId}</span>
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-[#0B1F3A]">
+                          <span className="font-semibold block">{wd.phone}</span>
+                          <span className="text-[11px] text-[#7A8D9B]">{wd.telco}</span>
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-[#475B6B]">{wd.reason}</td>
+                        <td className="py-2.5 px-4 text-xs font-semibold text-[#0B1F3A]">
+                          {formatRwf(wd.amount)}
+                        </td>
+                        <td className="py-2.5 px-4">{renderStatusBadge(wd.status)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         {/* Transaction Detail Modal */}
         {selectedTx && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1F3A]/40 backdrop-blur-xs">
@@ -574,6 +723,7 @@ export default function AdminFinancePage() {
                   onClick={() => {
                     setWithdrawModalOpen(false);
                     setWithdrawSuccess(null);
+                    setWithdrawError(null);
                   }}
                   className="p-1 rounded-lg text-[#7A8D9B] hover:text-[#0B1F3A] hover:bg-[#F6F8FA]"
                 >
@@ -595,6 +745,7 @@ export default function AdminFinancePage() {
                       onClick={() => {
                         setWithdrawModalOpen(false);
                         setWithdrawSuccess(null);
+                        setWithdrawError(null);
                       }}
                       className="h-9 px-4 rounded-lg text-xs font-semibold bg-teal text-white hover:bg-teal-hover transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-teal"
                     >
@@ -604,6 +755,12 @@ export default function AdminFinancePage() {
                 </div>
               ) : (
                 <form onSubmit={handleWithdrawSubmit} className="space-y-4">
+                  {withdrawError && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-xs text-rose-700">
+                      <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                      <span>{withdrawError}</span>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
                       Withdrawal amount (RWF)
@@ -611,15 +768,20 @@ export default function AdminFinancePage() {
                     <input
                       type="number"
                       required
-                      min={1000}
-                      step={100}
-                      placeholder="e.g. 50000"
+                      min={100}
+                      step={1}
+                      placeholder="e.g. 5000"
                       value={withdrawAmount}
                       onChange={(e) => setWithdrawAmount(e.target.value)}
                       className="w-full h-10 px-3 border border-[#E4EBF0] rounded-lg text-sm text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#00A3B8]"
                     />
                     <span className="text-[11px] text-[#7A8D9B] mt-1 block">
-                      Available: {formatRwf(overview?.totals.allTime ?? 0)} (Min: 1,000 RWF)
+                      IntouchPay balance:{" "}
+                      {overview?.gatewayBalance?.available !== null &&
+                      overview?.gatewayBalance?.available !== undefined
+                        ? formatRwf(overview.gatewayBalance.available)
+                        : "Unavailable"}{" "}
+                      (Min: 100 RWF)
                     </span>
                   </div>
 

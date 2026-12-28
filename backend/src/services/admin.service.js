@@ -1,4 +1,24 @@
 import prisma from "../config/database.js";
+import {
+  getBalance as getIntouchBalance,
+  requestDeposit as requestIntouchDeposit,
+} from "./intouchpay.service.js";
+
+function normalizeRwandaPhone(phone) {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (/^2507\d{8}$/.test(digits)) {
+    return digits;
+  }
+  if (/^07\d{8}$/.test(digits)) {
+    return `250${digits.slice(1)}`;
+  }
+  if (/^7\d{8}$/.test(digits)) {
+    return `250${digits}`;
+  }
+  const error = new Error("Enter a valid Rwanda mobile number (e.g. 0788123456 or 250788123456)");
+  error.statusCode = 400;
+  throw error;
+}
 
 function maskPhone(phone) {
   if (!phone) return "—";
@@ -481,17 +501,39 @@ export async function getPlans() {
 }
 
 export async function getFinanceOverview() {
-  const payments = await prisma.patientVaultPayment.findMany({
-    orderBy: { createdAt: "desc" },
-    select: {
-      amount: true,
-      currency: true,
-      plan: true,
-      paymentMethod: true,
-      status: true,
-      createdAt: true,
-    },
-  });
+  const [payments, withdrawalLogs, balanceResult] = await Promise.all([
+    prisma.patientVaultPayment.findMany({
+      orderBy: { createdAt: "desc" },
+      select: {
+        amount: true,
+        currency: true,
+        plan: true,
+        paymentMethod: true,
+        status: true,
+        createdAt: true,
+      },
+    }),
+    prisma.securityAuditLog.findMany({
+      where: { action: "PLATFORM_FUNDS_WITHDRAWN" },
+      orderBy: { createdAt: "desc" },
+      take: 15,
+    }),
+    getIntouchBalance()
+      .then((res) => ({
+        available: res?.balance !== undefined ? Number(res.balance) : null,
+        currency: res?.currency || "RWF",
+        provider: "IntouchPay",
+        fetchedAt: new Date().toISOString(),
+        error: res?.success === false ? (res?.message || "Balance inquiry failed") : null,
+      }))
+      .catch((err) => ({
+        available: null,
+        currency: "RWF",
+        provider: "IntouchPay",
+        fetchedAt: new Date().toISOString(),
+        error: err.message || "Unable to fetch live IntouchPay balance",
+      })),
+  ]);
 
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -531,6 +573,23 @@ export async function getFinanceOverview() {
     }
   }
 
+  const recentWithdrawals = withdrawalLogs.map((log) => {
+    const meta = log.metadata && typeof log.metadata === "object" ? log.metadata : {};
+    return {
+      id: log.id,
+      reference: meta.reference || "—",
+      gatewayTransactionId: meta.gatewayTransactionId || meta.referenceId || "—",
+      amount: Number(meta.amount) || 0,
+      currency: "RWF",
+      telco: meta.telco || "MOMO",
+      phone: meta.phone || "—",
+      reason: meta.reason || "Platform payout",
+      status: meta.status || "COMPLETED",
+      initiatedBy: log.email || "admin",
+      createdAt: log.createdAt,
+    };
+  });
+
   return {
     totals: {
       allTime: totalRevenue,
@@ -539,6 +598,8 @@ export async function getFinanceOverview() {
       today: todayRevenue,
       currency: "RWF",
     },
+    gatewayBalance: balanceResult,
+    recentWithdrawals,
     byPlan,
     byMethod,
     successfulCount: payments.filter((p) => ["COMPLETED", "SUCCESS", "SUCCESSFUL"].includes(p.status)).length,
@@ -560,7 +621,13 @@ export async function getFinanceTransactions({
   const where = {};
 
   if (status && status !== "ALL") {
-    where.status = status;
+    if (status === "COMPLETED") {
+      where.status = { in: ["COMPLETED", "SUCCESS", "SUCCESSFUL"] };
+    } else if (status === "PENDING") {
+      where.status = { in: ["PENDING", "INITIATING", "PROCESSING"] };
+    } else {
+      where.status = status;
+    }
   }
 
   if (plan && plan !== "ALL") {
@@ -723,43 +790,115 @@ export async function exportFinanceTransactions(query, adminUser, context = {}) 
 
 export async function withdrawPlatformFunds({ amount, telco, phone, reason }, adminUser, context = {}) {
   const parsedAmount = Number(amount);
-  if (!parsedAmount || parsedAmount < 1000) {
-    const error = new Error("Minimum withdrawal amount is 1,000 RWF");
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 100) {
+    const error = new Error("Minimum withdrawal amount is 100 RWF");
     error.statusCode = 400;
     throw error;
   }
 
-  const cleanPhone = (phone || "").replace(/\s+/g, "");
-  if (!cleanPhone || cleanPhone.length < 9) {
-    const error = new Error("A valid Rwandan phone number (MTN or Airtel) is required");
-    error.statusCode = 400;
-    throw error;
-  }
-
+  const formattedPhone = normalizeRwandaPhone(phone);
   const withdrawalReference = `WD-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const withdrawalReason = (reason || "").trim() || "MedCard platform withdrawal";
 
-  // Log the withdrawal in the security audit log
+  let gatewayResult;
+  try {
+    gatewayResult = await requestIntouchDeposit({
+      amount: parsedAmount,
+      mobilePhone: formattedPhone,
+      requestTransactionId: withdrawalReference,
+      reason: withdrawalReason,
+      withdrawCharge: 1,
+      sid: 1,
+    });
+  } catch (err) {
+    await logAdminAction(
+      adminUser,
+      "PLATFORM_WITHDRAWAL_FAILED",
+      {
+        amount: parsedAmount,
+        telco: telco || "MTN",
+        phone: maskPhone(formattedPhone),
+        reference: withdrawalReference,
+        reason: withdrawalReason,
+        error: err.message,
+      },
+      context
+    );
+    throw err;
+  }
+
+  const responseCode =
+    gatewayResult?.responsecode !== undefined ? String(gatewayResult.responsecode) : "";
+  const isAccepted = Boolean(gatewayResult?.success) && responseCode === "2001";
+
+  if (!isAccepted) {
+    const gatewayMsg =
+      gatewayResult?.statusdesc ||
+      (typeof gatewayResult?.message === "string"
+        ? gatewayResult.message
+        : JSON.stringify(gatewayResult?.message || gatewayResult)) ||
+      "IntouchPay rejected the withdrawal request";
+
+    await logAdminAction(
+      adminUser,
+      "PLATFORM_WITHDRAWAL_FAILED",
+      {
+        amount: parsedAmount,
+        telco: telco || "MTN",
+        phone: maskPhone(formattedPhone),
+        reference: withdrawalReference,
+        reason: withdrawalReason,
+        responseCode,
+        gatewayMessage: gatewayMsg,
+      },
+      context
+    );
+
+    const error = new Error(`IntouchPay disbursement failed (${responseCode || "error"}): ${gatewayMsg}`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const gatewayStatus = gatewayResult?.status || "Successfull";
+  const gatewayTransactionId = gatewayResult?.transactionid
+    ? String(gatewayResult.transactionid)
+    : null;
+  const referenceId = gatewayResult?.referenceid
+    ? String(gatewayResult.referenceid)
+    : gatewayResult?.referenceno
+    ? String(gatewayResult.referenceno)
+    : null;
+
   await logAdminAction(
     adminUser,
     "PLATFORM_FUNDS_WITHDRAWN",
     {
       amount: parsedAmount,
-      telco: telco || "MTN",
-      phone: maskPhone(cleanPhone),
+      telco: gatewayResult?.provider?.code || telco || "MTN",
+      phone: maskPhone(formattedPhone),
       reference: withdrawalReference,
-      reason: reason || "Platform operational payout",
+      gatewayTransactionId,
+      referenceId,
+      responseCode,
+      status: "COMPLETED",
+      gatewayStatus,
+      reason: withdrawalReason,
     },
     context
   );
 
   return {
     reference: withdrawalReference,
+    gatewayTransactionId,
+    referenceId,
+    responseCode,
     amount: parsedAmount,
     currency: "RWF",
-    telco: telco || "MTN",
-    phone: maskPhone(cleanPhone),
-    status: "PROCESSING",
-    estimatedArrival: "Within 5-15 minutes",
+    telco: gatewayResult?.provider?.code || telco || "MTN",
+    phone: maskPhone(formattedPhone),
+    status: "COMPLETED",
+    gatewayStatus,
+    estimatedArrival: "Transferred immediately to Mobile Money wallet",
     timestamp: new Date().toISOString(),
   };
 }
